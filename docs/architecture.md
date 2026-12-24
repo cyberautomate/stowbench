@@ -1,6 +1,6 @@
 # Architecture
 
-This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens STL, OBJ and 3MF files and the app shows them. It reads and shows paint, but can't change it yet. It saves copies without paint. Commands and undo are not built yet.
+This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens STL, OBJ and 3MF files and the app shows them. It reads and shows paint, but can't change it yet. Commands and undo are not built yet.
 
 ## The two halves
 

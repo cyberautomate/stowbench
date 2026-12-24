@@ -250,6 +250,7 @@ pub(crate) fn read(path: &Path, file_type: FileType) -> Result<Opened, OpenError
                     palette: Vec::new(),
                     groups: vec![None],
                     slicer: None,
+                    printer: None,
                 },
                 notes: vec![Note::NoUnit],
             }

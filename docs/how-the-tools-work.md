@@ -1,6 +1,6 @@
 # How the tools work
 
-This page explains what each tool does and what happens inside it. So far, opening and viewing files is built, and saving a copy without its colors. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
+This page explains what each tool does and what happens inside it. So far, opening, viewing and saving files is built. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
 
 Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
 
@@ -67,12 +67,14 @@ Click the view, or reach it with Tab, before using the keyboard. The outside of 
 **What happens:**
 
 1. StowBench lists anything the chosen format cannot hold.
-2. It writes to a temporary file in the same folder. Then it opens that file and checks that every triangle is where it should be.
+2. It writes to a temporary file in the same folder. Then it opens that file and checks that every triangle is where it should be, with the right color.
 3. Only then does it give the file its final name. If something goes wrong, such as a full disk, any file already there is untouched and the temporary file is removed.
 
 The app suggests a new file name, so your original stays as it was, and it stays open. Hidden parts are saved too. It replaces an existing file only after you confirm.
 
-A 3MF keeps the shape, part names, positions and colors *(colors are not built yet)*, but not the slicer's print settings. See [what StowBench keeps in a 3MF](file-formats.md#what-stowbench-keeps-in-a-3mf).
+A 3MF keeps the shape, part names, positions and colors, but not the slicer's print settings. See [what StowBench keeps in a 3MF](file-formats.md#what-stowbench-keeps-in-a-3mf).
+
+**Your printer:** slicers only show the colors of a file that also names a printer. If the model came from Bambu Studio or OrcaSlicer, the copy names the same printer. Otherwise the slicer starts with a general one, and you choose your own there. The app says when this happens.
 
 ## Resize
 

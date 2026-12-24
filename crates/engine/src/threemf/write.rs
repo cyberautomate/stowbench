@@ -8,6 +8,9 @@
 //! a file of their own. PrusaSlicer turns components into separate objects,
 //! and drops each one onto the bed. So for PrusaSlicer the parts are joined
 //! into one mesh, with a file that says which triangles belong to which part.
+//!
+//! Slicers also have their own ways to store colors. See
+//! `docs/file-formats.md`.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -17,8 +20,9 @@ use std::sync::Arc;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-use super::{BAMBU_PARTS, PRUSA_PARTS};
-use crate::model::{Mesh, Model, Part, Placement, Slicer};
+use super::{BAMBU_PARTS, BAMBU_PROJECT, PRUSA_PARTS, PRUSA_PROJECT};
+use crate::model::{Mesh, Model, Part, Placement, Printer, Slicer};
+use crate::paint::{Filament, FilamentNumber, Paint};
 use crate::save::plain_name;
 
 const TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -29,8 +33,18 @@ const LINKS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 const START: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">
-<metadata name="Application">StowBench</metadata>
 "#;
+/// Bambu Studio and OrcaSlicer leave out the filament colors of a file unless
+/// it says that Bambu Studio made it. With this version, neither of them says
+/// that the file is too old or too new.
+const AS_BAMBU: &str = r#"<!-- Saved by StowBench, in the form that Bambu Studio 2 uses. -->
+<metadata name="Application">BambuStudio-02.00.00.00</metadata>
+"#;
+const AS_ITSELF: &str = r#"<metadata name="Application">StowBench</metadata>
+"#;
+
+/// The number of the list of colors, in a file that is not for one slicer.
+const COLORS: u32 = 1;
 
 /// Files with more triangles than this could pass the 4 GB that a plain zip
 /// can hold.
@@ -64,6 +78,14 @@ pub(crate) fn write(
             archive,
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n{settings}</config>\n"
         )?;
+        if !model.palette.is_empty() {
+            let (name, project) = match slicer {
+                Slicer::Bambu => (BAMBU_PROJECT, bambu_project(model)),
+                Slicer::Prusa => (PRUSA_PROJECT, prusa_project(&model.palette)),
+            };
+            archive.start_file(name, options)?;
+            archive.write_all(project.as_bytes())?;
+        }
     }
     archive.finish()?;
     Ok(())
@@ -93,15 +115,27 @@ fn write_model(model: &Model, slicer: Option<Slicer>, file: &mut impl Write) -> 
         plain_name(original.unwrap_or(&part.name))
     };
 
+    let has_colors = !model.palette.is_empty();
     file.write_all(START.as_bytes())?;
+    let maker = if has_colors && slicer == Some(Slicer::Bambu) {
+        AS_BAMBU
+    } else {
+        AS_ITSELF
+    };
+    file.write_all(maker.as_bytes())?;
     if slicer == Some(Slicer::Prusa) {
         // Otherwise PrusaSlicer changes how copies are placed.
         writeln!(file, r#"<metadata name="slic3rpe:Version3mf">1</metadata>"#)?;
     }
     writeln!(file, "<resources>")?;
+    let lists_colors = has_colors && slicer.is_none();
+    if lists_colors {
+        write_colors(&model.palette, file)?;
+    }
     let mut objects = Objects {
         file,
-        last: 0,
+        slicer,
+        last: if lists_colors { COLORS } else { 0 },
         written: HashMap::new(),
     };
     let mut build = String::new();
@@ -111,10 +145,17 @@ fn write_model(model: &Model, slicer: Option<Slicer>, file: &mut impl Write) -> 
             [] => continue,
             [part] => {
                 let name = name_of(part);
-                let (object, is_new) = objects.shared(&part.mesh, &name)?;
-                if is_new && slicer == Some(Slicer::Prusa) {
-                    let pieces = [(name.clone(), part.mesh.triangles().len())];
-                    settings += &prusa_settings(object, &name, &pieces);
+                let (object, is_new) = objects.shared(part, &name)?;
+                if is_new {
+                    settings += &match slicer {
+                        Some(Slicer::Bambu) => {
+                            bambu_settings(object, &name, &[(object, name.clone(), part)])
+                        }
+                        Some(Slicer::Prusa) => {
+                            prusa_settings(object, &name, &[(name.clone(), part)])
+                        }
+                        None => String::new(),
+                    };
                 }
                 (object, part.placement)
             }
@@ -122,18 +163,15 @@ fn write_model(model: &Model, slicer: Option<Slicer>, file: &mut impl Write) -> 
                 let name = name.as_deref().map_or_else(|| name_of(first), plain_name);
                 let object = if slicer == Some(Slicer::Prusa) {
                     let object = objects.joined(&name, parts)?;
-                    let pieces: Vec<_> = parts
-                        .iter()
-                        .map(|part| (name_of(part), part.mesh.triangles().len()))
-                        .collect();
+                    let pieces: Vec<_> = parts.iter().map(|&part| (name_of(part), part)).collect();
                     settings += &prusa_settings(object, &name, &pieces);
                     object
                 } else {
                     let mut pieces = Vec::with_capacity(parts.len());
-                    for part in parts {
+                    for &part in parts {
                         let name = name_of(part);
-                        let (object, _) = objects.shared(&part.mesh, &name)?;
-                        pieces.push((object, name, part.placement));
+                        let (object, _) = objects.shared(part, &name)?;
+                        pieces.push((object, name, part));
                     }
                     let object = objects.group(&name, &pieces)?;
                     settings += &bambu_settings(object, &name, &pieces);
@@ -152,17 +190,18 @@ fn write_model(model: &Model, slicer: Option<Slicer>, file: &mut impl Write) -> 
     Ok(settings)
 }
 
-/// Pieces are given by name and number of triangles.
-fn prusa_settings(object: u32, name: &str, pieces: &[(String, usize)]) -> String {
+fn prusa_settings(object: u32, name: &str, pieces: &[(String, &Part)]) -> String {
     let mut text = format!(
         "<object id=\"{object}\" instances_count=\"1\">\n<metadata type=\"object\" key=\"name\" value=\"{}\"/>\n",
         escaped(name)
     );
     let mut first = 0;
-    for (name, count) in pieces {
+    for (name, part) in pieces {
+        let count = part.mesh.triangles().len();
+        let filament = filament_setting(r#"type="volume" "#, part);
         let _ = writeln!(
             text,
-            r#"<volume firstid="{first}" lastid="{}"><metadata type="volume" key="name" value="{}"/><metadata type="volume" key="volume_type" value="ModelPart"/></volume>"#,
+            r#"<volume firstid="{first}" lastid="{}"><metadata type="volume" key="name" value="{}"/><metadata type="volume" key="volume_type" value="ModelPart"/>{filament}</volume>"#,
             first + count - 1,
             escaped(name)
         );
@@ -171,104 +210,240 @@ fn prusa_settings(object: u32, name: &str, pieces: &[(String, usize)]) -> String
     text + "</object>\n"
 }
 
-fn bambu_settings(object: u32, name: &str, pieces: &[(u32, String, Placement)]) -> String {
+/// The filament of a part, in a slicer's list of parts.
+fn filament_setting(kind: &str, part: &Part) -> String {
+    part.filament.map_or(String::new(), |number| {
+        format!(r#"<metadata {kind}key="extruder" value="{number}"/>"#)
+    })
+}
+
+fn bambu_settings(object: u32, name: &str, pieces: &[(u32, String, &Part)]) -> String {
     let mut text = format!(
         "<object id=\"{object}\">\n<metadata key=\"name\" value=\"{}\"/>\n",
         escaped(name)
     );
-    for (piece, name, _) in pieces {
+    for (piece, name, part) in pieces {
+        let filament = filament_setting("", part);
         let _ = writeln!(
             text,
-            r#"<part id="{piece}" subtype="normal_part"><metadata key="name" value="{}"/></part>"#,
+            r#"<part id="{piece}" subtype="normal_part"><metadata key="name" value="{}"/>{filament}</part>"#,
             escaped(name)
         );
     }
     text + "</object>\n"
 }
 
+/// Lists the filaments in the standard way.
+fn write_colors(palette: &[Filament], file: &mut impl Write) -> io::Result<()> {
+    writeln!(file, r#"<basematerials id="{COLORS}">"#)?;
+    for (index, filament) in palette.iter().enumerate() {
+        let name = filament.name.as_deref().map(plain_name);
+        let name = name.unwrap_or_else(|| format!("Filament {}", index + 1));
+        let (name, color) = (escaped(&name), hex(filament.color));
+        writeln!(file, r#"<base name="{name}" displaycolor="{color}"/>"#)?;
+    }
+    writeln!(file, "</basematerials>")
+}
+
+/// The settings that make Bambu Studio and OrcaSlicer show the right colors.
+///
+/// Both need to know a printer and its filaments. They look up everything
+/// that is not in the file by the names in it.
+fn bambu_project(model: &Model) -> String {
+    let palette = &model.palette;
+    let default_printer = Printer {
+        name: "Bambu Lab P1S 0.4 nozzle".to_owned(),
+        process: "0.20mm Standard @BBL X1C".to_owned(),
+        plate: None,
+    };
+    let any_profile = match &model.printer {
+        Some(_) => palette
+            .iter()
+            .find_map(|filament| filament.profile.as_deref()),
+        None => Some("Bambu PLA Basic @BBL P1S 0.4 nozzle"),
+    };
+    let printer = model.printer.as_ref().unwrap_or(&default_printer);
+    let profiles: Vec<_> = palette
+        .iter()
+        .map(|filament| {
+            let own = filament.profile.as_deref();
+            let own = own.filter(|_| model.printer.is_some());
+            own.or(any_profile).unwrap_or_default()
+        })
+        .collect();
+    let colors: Vec<_> = palette.iter().map(|filament| hex(filament.color)).collect();
+    let count = palette.len();
+    let numbers: Vec<_> = (1..=count).map(|number| number.to_string()).collect();
+    let mut project = serde_json::json!({
+        "from": "project",
+        "name": "project_settings",
+        "version": "02.00.00.00",
+        "printer_settings_id": printer.name,
+        "print_settings_id": printer.process,
+        "filament_settings_id": profiles,
+        "filament_colour": colors,
+        // Every setting is what the names above say it is.
+        "different_settings_to_system": vec![""; count + 2],
+        // The slicers count the filaments by these lists.
+        "filament_diameter": vec!["1.75"; count],
+        "filament_self_index": numbers,
+        "filament_extruder_variant": vec!["Direct Drive Standard"; count],
+    });
+    if let Some(plate) = &printer.plate {
+        project["curr_bed_type"] = plate.as_str().into();
+    }
+    format!("{project:#}\n")
+}
+
+/// The settings that make PrusaSlicer show the right colors: a printer that
+/// can change between this many filaments.
+fn prusa_project(palette: &[Filament]) -> String {
+    let colors: Vec<_> = palette.iter().map(|filament| hex(filament.color)).collect();
+    let colors = colors.join(";");
+    let nozzles = vec!["0.4"; palette.len()].join(",");
+    let diameters = vec!["1.75"; palette.len()].join(",");
+    format!(
+        "; generated by StowBench\n\n; extruder_colour = {colors}\n; filament_colour = {colors}\n; filament_diameter = {diameters}\n; nozzle_diameter = {nozzles}\n; single_extruder_multi_material = 1\n"
+    )
+}
+
+fn hex([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02X}{green:02X}{blue:02X}")
+}
+
 struct Objects<'a, W> {
     file: &'a mut W,
     /// The number of the last object.
     last: u32,
-    /// The meshes that are in the file, by shape and name.
-    written: HashMap<(*const Mesh, String), u32>,
+    slicer: Option<Slicer>,
+    /// The meshes that are in the file.
+    written: HashMap<Known, u32>,
 }
 
+/// What makes an object different from others: its shape, its paint, its
+/// filament and its name.
+type Known = (
+    *const Mesh,
+    Option<*const Paint>,
+    Option<FilamentNumber>,
+    String,
+);
+
 impl<W: Write> Objects<'_, W> {
-    fn start(&mut self, name: &str) -> io::Result<u32> {
+    /// Starts an object. `filament` is only needed if no slicer lists it.
+    fn start(&mut self, name: &str, filament: Option<FilamentNumber>) -> io::Result<u32> {
         self.last += 1;
         let id = self.last;
         write!(self.file, r#"<object id="{id}" type="model""#)?;
         if !name.is_empty() {
             write!(self.file, r#" name="{}""#, escaped(name))?;
         }
+        if let (None, Some(number)) = (self.slicer, filament) {
+            let index = number.get() - 1;
+            write!(self.file, r#" pid="{COLORS}" pindex="{index}""#)?;
+        }
         writeln!(self.file, ">")?;
         Ok(id)
     }
 
-    /// Writes a mesh, unless it is there already with the same name. Returns
-    /// its number, and whether it is new.
-    fn shared(&mut self, mesh: &Arc<Mesh>, name: &str) -> io::Result<(u32, bool)> {
-        let key = (Arc::as_ptr(mesh), name.to_owned());
+    /// Writes the mesh of a part, unless it is there already with the same
+    /// name and colors. Returns its number, and whether it is new.
+    fn shared(&mut self, part: &Part, name: &str) -> io::Result<(u32, bool)> {
+        let key = (
+            Arc::as_ptr(&part.mesh),
+            part.paint.as_ref().map(Arc::as_ptr),
+            part.filament,
+            name.to_owned(),
+        );
         if let Some(&id) = self.written.get(&key) {
             return Ok((id, false));
         }
-        let id = self.start(name)?;
+        let id = self.start(name, part.filament)?;
         self.written.insert(key, id);
-        let triangles = mesh.triangles().iter().copied();
-        self.mesh(mesh.points().iter().copied(), triangles)?;
+        writeln!(self.file, "<mesh><vertices>")?;
+        for &point in part.mesh.points() {
+            self.point(point)?;
+        }
+        writeln!(self.file, "</vertices><triangles>")?;
+        for (index, &triangle) in part.mesh.triangles().iter().enumerate() {
+            self.triangle(triangle, part, index, false)?;
+        }
+        writeln!(self.file, "</triangles></mesh></object>")?;
         Ok((id, true))
     }
 
     /// Writes parts as one mesh, each where it sits in the model.
     fn joined(&mut self, name: &str, parts: &[&Part]) -> io::Result<u32> {
-        let id = self.start(name)?;
-        let points = parts.iter().flat_map(|part| {
-            let points = part.mesh.points().iter();
-            points.map(|&point| part.placement.apply(point))
-        });
-        let mut next = 0_u64;
-        let firsts: Vec<_> = parts
-            .iter()
-            .map(|part| {
-                let first = next;
-                next += part.mesh.points().len() as u64;
-                first
-            })
-            .collect();
-        if next > u64::from(u32::MAX) {
+        let points: usize = parts.iter().map(|part| part.mesh.points().len()).sum();
+        if u32::try_from(points).is_err() {
             return Err(io::Error::other("too many points in one group"));
         }
-        let triangles = parts.iter().zip(firsts).flat_map(|(part, first)| {
-            let triangles = part.facing_triangles();
-            triangles.map(move |triangle| triangle.map(|index| index + first as u32))
-        });
-        self.mesh(points, triangles)?;
+        let id = self.start(name, None)?;
+        writeln!(self.file, "<mesh><vertices>")?;
+        for part in parts {
+            for &point in part.mesh.points() {
+                self.point(part.placement.apply(point))?;
+            }
+        }
+        writeln!(self.file, "</vertices><triangles>")?;
+        let mut first = 0;
+        for part in parts {
+            let is_mirrored = part.placement.is_mirrored();
+            for (index, triangle) in part.facing_triangles().enumerate() {
+                let triangle = triangle.map(|point| point + first);
+                self.triangle(triangle, part, index, is_mirrored)?;
+            }
+            first += part.mesh.points().len() as u32;
+        }
+        writeln!(self.file, "</triangles></mesh></object>")?;
         Ok(id)
     }
 
-    /// Writes the rest of an object that is a mesh.
-    fn mesh(
-        &mut self,
-        points: impl Iterator<Item = [f32; 3]>,
-        triangles: impl Iterator<Item = [u32; 3]>,
-    ) -> io::Result<()> {
-        writeln!(self.file, "<mesh><vertices>")?;
-        for [x, y, z] in points {
-            writeln!(self.file, r#"<vertex x="{x}" y="{y}" z="{z}"/>"#)?;
-        }
-        writeln!(self.file, "</vertices><triangles>")?;
-        for [a, b, c] in triangles {
-            writeln!(self.file, r#"<triangle v1="{a}" v2="{b}" v3="{c}"/>"#)?;
-        }
-        writeln!(self.file, "</triangles></mesh></object>")
+    fn point(&mut self, [x, y, z]: [f32; 3]) -> io::Result<()> {
+        writeln!(self.file, r#"<vertex x="{x}" y="{y}" z="{z}"/>"#)
     }
 
-    fn group(&mut self, name: &str, pieces: &[(u32, String, Placement)]) -> io::Result<u32> {
-        let id = self.start(name)?;
+    /// Writes a triangle and its paint. `index` is its place in the part, and
+    /// `is_turned` says that its corners go the other way around there.
+    fn triangle(
+        &mut self,
+        [a, b, c]: [u32; 3],
+        part: &Part,
+        index: usize,
+        is_turned: bool,
+    ) -> io::Result<()> {
+        write!(self.file, r#"<triangle v1="{a}" v2="{b}" v3="{c}""#)?;
+        if let Some(paint) = &part.paint {
+            let mut spot = paint.spot(index);
+            if is_turned {
+                spot = spot.turned_around();
+            }
+            match self.slicer {
+                Some(slicer) => {
+                    let name = match slicer {
+                        Slicer::Bambu => "paint_color",
+                        Slicer::Prusa => "slic3rpe:mmu_segmentation",
+                    };
+                    if let Some(text) = spot.to_slicer() {
+                        write!(self.file, r#" {name}="{text}""#)?;
+                    }
+                }
+                None => {
+                    if let Some(number) = spot.main_filament() {
+                        let index = number.get() - 1;
+                        write!(self.file, r#" pid="{COLORS}" p1="{index}""#)?;
+                    }
+                }
+            }
+        }
+        writeln!(self.file, "/>")
+    }
+
+    fn group(&mut self, name: &str, pieces: &[(u32, String, &Part)]) -> io::Result<u32> {
+        let id = self.start(name, None)?;
         writeln!(self.file, "<components>")?;
-        for (object, _, placement) in pieces {
-            let transform = transform(placement);
+        for (object, _, part) in pieces {
+            let transform = transform(&part.placement);
             writeln!(self.file, r#"<component objectid="{object}"{transform}/>"#)?;
         }
         writeln!(self.file, "</components></object>")?;

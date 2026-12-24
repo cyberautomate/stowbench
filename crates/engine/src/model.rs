@@ -16,6 +16,20 @@ pub struct Model {
     pub groups: Vec<Option<String>>,
     /// The slicer that saved the file, if one did. Its settings are not kept.
     pub slicer: Option<Slicer>,
+    /// The printer chosen in Bambu Studio or OrcaSlicer, if the file says.
+    pub printer: Option<Printer>,
+}
+
+/// What Bambu Studio and OrcaSlicer call a printer and what goes with it.
+///
+/// They only show the filament colors of a file that also names a printer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Printer {
+    pub name: String,
+    /// The print settings, such as "0.20mm Standard @BBL X1C".
+    pub process: String,
+    /// The kind of build plate.
+    pub plate: Option<String>,
 }
 
 /// Slicers that store more in a 3MF than the standard describes.
@@ -121,6 +135,14 @@ impl Placement {
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
     ]);
+
+    pub fn shift(distance: [f32; 3]) -> Self {
+        let mut placement = Self::IDENTITY;
+        for (row, distance) in placement.0.iter_mut().zip(distance) {
+            row[3] = distance.into();
+        }
+        placement
+    }
 
     pub fn scale(factor: f64) -> Self {
         Self(Self::IDENTITY.0.map(|row| row.map(|value| value * factor)))

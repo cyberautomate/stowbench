@@ -80,6 +80,16 @@ impl SaveWindow {
                     });
                 }
             }
+            // Slicers only show the colors of a file that comes with a printer.
+            let has_printer = match self.format() {
+                Format::ThreeMf(Some(Slicer::Bambu)) => model.model.printer.is_some(),
+                Format::ThreeMf(Some(Slicer::Prusa)) => false,
+                _ => true,
+            };
+            if !model.model.palette.is_empty() && !has_printer {
+                ui.add_space(8.0);
+                ui.label(text::SAVE_PRINTER);
+            }
             if model.visible.contains(&false) {
                 ui.add_space(8.0);
                 ui.label(text::SAVE_HIDDEN);
