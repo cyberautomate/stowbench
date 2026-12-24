@@ -4,7 +4,7 @@ StowBench is a free, open source Windows app for people with 3D printers. It ope
 
 It runs entirely on your computer. It has no account, no ads and no tracking, and it never uses the internet.
 
-> **Status: planning.** There is no app to download yet. These documents describe what will be built. Follow the work in the [overall spec](https://github.com/cyberautomate/stowbench/issues/1).
+> **Status: early development.** The app can open an STL file and show it. The other tools are planned, and there is no public release yet. Follow the work in the [overall spec](https://github.com/cyberautomate/stowbench/issues/1).
 
 ## What the first release will do
 
@@ -15,6 +15,24 @@ It runs entirely on your computer. It has no account, no ads and no tracking, an
 - **Cut** a model with a flat plane, **split** it by color, or cut it to fit your printer
 - **Connect** the parts with pegs and holes
 - **Save a copy** for your slicer
+
+## Build and run it
+
+You need Windows 10 or 11 and [Rust](https://rustup.rs). Rust's installer also offers to install the Microsoft C++ build tools, which are needed too. Then, in the project folder:
+
+```
+cargo run --release
+```
+
+The first build takes several minutes. To open a model straight away, add its name:
+
+```
+cargo run --release -- samples/knot.stl
+```
+
+You can also drop a file on the window, or press **Open file**. The finished program is `target/release/stowbench.exe`. It also builds on Linux for development, but only Windows is supported.
+
+To run the tests, use `cargo test`.
 
 ## Documentation
 

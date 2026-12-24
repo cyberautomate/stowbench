@@ -1,6 +1,6 @@
 # Contributing
 
-StowBench is being planned, and no code has been written yet. This page explains how the work is organized.
+StowBench is in early development. This page explains how the work is organized. The [README](README.md#build-and-run-it) explains how to build the app.
 
 ## Where things are written down
 
@@ -10,6 +10,8 @@ StowBench is being planned, and no code has been written yet. This page explains
 | What we are building now | [GitHub issues](https://github.com/cyberautomate/stowbench/issues) |
 | What words mean | [Glossary](GLOSSARY.md) |
 | Why a big choice was made | [Decision records](docs/adr/) |
+| Models, files and tools, without a window | [crates/engine](crates/engine/) |
+| The window, 3D view and panels | [crates/app](crates/app/) |
 
 ## Kinds of issue
 
@@ -30,6 +32,15 @@ Each build ticket says what to build, how it works and what must be true when it
 3. Update the docs in the same pull request. A change is not finished until the docs match it.
 4. Use the words in the glossary. Add a new term if you need one.
 5. Link the ticket in the pull request.
+6. Run the same checks that run on every pull request:
+
+   ```
+   cargo fmt --all --check
+   cargo clippy --all-targets -- -D warnings
+   cargo test
+   ```
+
+The automatic checks also build the app on Windows, start it with a sample model and keep a picture of the result. The built app can be downloaded from the checks page of each pull request.
 
 **When a decision is made**, record the answer in its issue, update the docs and close the issue. Write a [decision record](docs/adr/) only if the choice is hard to reverse, would surprise a newcomer, and had real alternatives.
 

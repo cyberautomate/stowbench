@@ -1,6 +1,6 @@
 # Architecture
 
-This page is for people who want to understand or change the code. It describes the planned structure. No code exists yet, so details may change as it is built.
+This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens STL files and the app shows them. Commands, undo, paint and saving are not built yet.
 
 ## The two halves
 
@@ -21,6 +21,10 @@ flowchart LR
 **The app** is what you see. It turns clicks into commands, and draws what the engine reports.
 
 They are separate so that every tool can be tested without a window. It also means other programs could use the engine later.
+
+In the source code, the engine is `crates/engine` and the app is `crates/app`.
+
+The app opens files on a background thread, so the window never freezes. The graphics card works out how each triangle faces, so only points and triangles are sent to it.
 
 ## What a model looks like in memory
 
@@ -56,8 +60,9 @@ StowBench uses existing open source libraries for groundwork. The tools and the 
 |---|---|---|
 | Window and panels | egui, through eframe | **Decided.** See [the record](adr/0004-egui-and-wgpu.md). MIT or Apache-2.0 |
 | 3D view | wgpu | **Decided.** See [the record](adr/0004-egui-and-wgpu.md). MIT or Apache-2.0 |
-| File open and save windows | rfd | Uses the normal Windows dialogs. MIT |
-| STL | stl_io, or our own reader | Chosen in [the first build ticket](https://github.com/cyberautomate/stowbench/issues/11). MIT |
+| File open and save windows | rfd | **Decided.** Uses the normal Windows dialogs. MIT |
+| STL | Our own reader | **Decided.** The format is small, and our own reader can say exactly what is wrong with a damaged file |
+| Joining triangles | rustc-hash | **Decided.** Finds matching corners quickly. MIT or Apache-2.0 |
 | OBJ | tobj | Chosen in [the OBJ and 3MF ticket](https://github.com/cyberautomate/stowbench/issues/12). MIT |
 | 3MF | threemf2, lib3mf, or our own | All are young. To be tested with real slicer files in [the same ticket](https://github.com/cyberautomate/stowbench/issues/12) |
 | Cutting and combining solids | Manifold, through manifold3d | Needs a C++ compiler and CMake to build. To be compared with boolmesh in [the cut ticket](https://github.com/cyberautomate/stowbench/issues/26). Apache-2.0 |

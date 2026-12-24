@@ -1,0 +1,11 @@
+[package]
+name = "stowbench-engine"
+description = "Opens, checks, changes and saves 3D models. Has no window."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustc-hash = "2"
