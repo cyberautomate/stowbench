@@ -6,8 +6,41 @@ use std::sync::Arc;
 use crate::model::{Model, Part, Placement};
 use crate::{obj, stl, threemf};
 
+/// A type of file that StowBench can open and save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileType {
+    ThreeMf,
+    Stl,
+    Obj,
+}
+
+impl FileType {
+    pub const ALL: [Self; 3] = [Self::ThreeMf, Self::Stl, Self::Obj];
+
+    /// What the file name ends in, after the dot.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::ThreeMf => "3mf",
+            Self::Stl => "stl",
+            Self::Obj => "obj",
+        }
+    }
+
+    /// Looks only at the name of the file.
+    pub fn of(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?;
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.extension().eq_ignore_ascii_case(extension))
+    }
+}
+
 /// The ends of the file names that StowBench can open.
-pub const OPENS: [&str; 3] = ["stl", "obj", "3mf"];
+pub const OPENS: [&str; 3] = [
+    FileType::Stl.extension(),
+    FileType::Obj.extension(),
+    FileType::ThreeMf.extension(),
+];
 
 /// A model, and what is worth knowing about how it was opened.
 #[derive(Clone, Debug, PartialEq)]
@@ -188,21 +221,26 @@ impl std::error::Error for OpenError {
 
 /// Opens a model file. The type is chosen by the end of the file name.
 pub fn open_file(path: &Path) -> Result<Opened, OpenError> {
-    let extension = path
-        .extension()
-        .map(|extension| extension.to_ascii_lowercase());
+    let file_type = FileType::of(path).ok_or(OpenError::UnsupportedType)?;
+    let mut opened = read(path, file_type)?;
     let name = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
+    name_parts(&mut opened.model.parts, &name);
+    Ok(opened)
+}
 
-    let mut opened = match extension.as_ref().and_then(|extension| extension.to_str()) {
-        Some("stl") => {
-            let bytes = std::fs::read(path).map_err(OpenError::Unreadable)?;
+/// Reads a file, whatever its name ends in. Some parts may have no name.
+pub(crate) fn read(path: &Path, file_type: FileType) -> Result<Opened, OpenError> {
+    let whole = || std::fs::read(path).map_err(OpenError::Unreadable);
+    let opened = match file_type {
+        FileType::Stl => {
             let part = Part {
-                name: name.clone(),
-                mesh: Arc::new(stl::read(&bytes)?),
+                name: String::new(),
+                mesh: Arc::new(stl::read(&whole()?)?),
                 placement: Placement::IDENTITY,
+                group: 0,
                 filament: None,
                 paint: None,
             };
@@ -210,24 +248,21 @@ pub fn open_file(path: &Path) -> Result<Opened, OpenError> {
                 model: Model {
                     parts: vec![part],
                     palette: Vec::new(),
+                    groups: vec![None],
+                    slicer: None,
                 },
                 notes: vec![Note::NoUnit],
             }
         }
-        Some("obj") => {
-            let bytes = std::fs::read(path).map_err(OpenError::Unreadable)?;
-            Opened {
-                model: obj::read(&bytes)?,
-                notes: vec![Note::NoUnit],
-            }
-        }
-        Some("3mf") => {
+        FileType::Obj => Opened {
+            model: obj::read(&whole()?)?,
+            notes: vec![Note::NoUnit],
+        },
+        FileType::ThreeMf => {
             let file = std::fs::File::open(path).map_err(OpenError::Unreadable)?;
             threemf::read(file)?
         }
-        _ => return Err(OpenError::UnsupportedType),
     };
-
     if opened.model.triangle_count() == 0 {
         return Err(if opened.notes.contains(&Note::UnknownFeature) {
             OpenError::OnlyUnknownFeatures
@@ -235,7 +270,6 @@ pub fn open_file(path: &Path) -> Result<Opened, OpenError> {
             OpenError::NoTriangles
         });
     }
-    name_parts(&mut opened.model.parts, &name);
     Ok(opened)
 }
 

@@ -12,6 +12,18 @@ pub struct Model {
     pub parts: Vec<Part>,
     /// The filaments the model is printed with. Empty if the file has no colors.
     pub palette: Vec<Filament>,
+    /// The names of the groups that parts belong to, if they have one.
+    pub groups: Vec<Option<String>>,
+    /// The slicer that saved the file, if one did. Its settings are not kept.
+    pub slicer: Option<Slicer>,
+}
+
+/// Slicers that store more in a 3MF than the standard describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slicer {
+    /// Bambu Studio and OrcaSlicer, which store it in the same way.
+    Bambu,
+    Prusa,
 }
 
 /// One named object in a [`Model`].
@@ -21,6 +33,9 @@ pub struct Part {
     /// Shared, because a file can repeat one shape in many places.
     pub mesh: Arc<Mesh>,
     pub placement: Placement,
+    /// The position of the part's group in [`Model::groups`]. Slicers move the
+    /// parts of a group together, so they stay in place beside each other.
+    pub group: usize,
     /// The filament of every spot that is not painted.
     pub filament: Option<FilamentNumber>,
     /// `None` if nothing is painted.
@@ -77,6 +92,26 @@ impl Part {
                 .iter()
                 .map(|&point| self.placement.apply(point)),
         )
+    }
+}
+
+impl Part {
+    /// The triangles of the mesh, with their corners in the order that makes
+    /// them face outward. A mirror image turns that order around.
+    pub(crate) fn facing_triangles(&self) -> impl Iterator<Item = [u32; 3]> {
+        let is_mirrored = self.placement.is_mirrored();
+        self.mesh.triangles.iter().map(
+            move |&[a, b, c]| {
+                if is_mirrored { [a, c, b] } else { [a, b, c] }
+            },
+        )
+    }
+
+    /// Every triangle where it sits in the model.
+    pub(crate) fn placed_triangles(&self) -> impl Iterator<Item = [[f32; 3]; 3]> {
+        self.facing_triangles().map(|triangle| {
+            triangle.map(|index| self.placement.apply(self.mesh.points[index as usize]))
+        })
     }
 }
 

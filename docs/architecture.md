@@ -1,6 +1,6 @@
 # Architecture
 
-This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens STL, OBJ and 3MF files and the app shows them. It reads and shows paint, but can't change it yet. Commands, undo and saving are not built yet.
+This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens STL, OBJ and 3MF files and the app shows them. It reads and shows paint, but can't change it yet. It saves copies without paint. Commands and undo are not built yet.
 
 ## The two halves
 
@@ -28,7 +28,7 @@ The app opens files on a background thread, so the window never freezes. The gra
 
 ## What a model looks like in memory
 
-- A **model** has a list of parts and a palette of filaments.
+- A **model** has a list of parts and a palette of filaments. Parts can belong to a group, which slicers move together.
 - A **part** has a name, a position, a mesh and paint.
 - A **mesh** is a list of points, and triangles that refer to those points. Triangles share points, so the engine knows which ones touch.
 - **Paint** is stored beside the mesh, not in it. It says which filament covers each triangle, and how a triangle is divided if it has more than one.
@@ -61,10 +61,10 @@ StowBench uses existing open source libraries for groundwork. The tools and the 
 | Window and panels | egui, through eframe | **Decided.** See [the record](adr/0004-egui-and-wgpu.md). MIT or Apache-2.0 |
 | 3D view | wgpu | **Decided.** See [the record](adr/0004-egui-and-wgpu.md). MIT or Apache-2.0 |
 | File open and save windows | rfd | **Decided.** Uses the normal Windows dialogs. MIT |
-| STL | Our own reader | **Decided.** The format is small, and our own reader can say exactly what is wrong with a damaged file |
+| STL | Our own reader and writer | **Decided.** The format is small, and our own reader can say exactly what is wrong with a damaged file |
 | Joining triangles | rustc-hash | **Decided.** Finds matching corners quickly. MIT or Apache-2.0 |
-| OBJ | Our own reader | **Decided.** Only a small part of the format matters here, and our own reader can name the line that is wrong |
-| 3MF | Our own reader | **Decided.** The libraries we tried could not open real slicer files. See [the record](adr/0007-our-own-3mf-reader.md) |
+| OBJ | Our own reader and writer | **Decided.** Only a small part of the format matters here, and our own reader can name the line that is wrong |
+| 3MF | Our own reader and writer | **Decided.** The libraries we tried could not open real slicer files. See [the record](adr/0007-our-own-3mf-reader.md) |
 | Slicer settings | serde_json | **Decided.** Reads the filament list of Bambu Studio and OrcaSlicer. MIT or Apache-2.0 |
 | Zip archives | zip | **Decided.** For 3MF. MIT |
 | XML text | quick-xml | **Decided.** For 3MF. Reads a file piece by piece, so large models don't fill the memory. MIT |

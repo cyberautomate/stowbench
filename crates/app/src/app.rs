@@ -7,17 +7,27 @@ use eframe::egui::{
     self, Align2, Key, KeyboardShortcut, Modifiers, PointerButton, RichText, Sense,
 };
 use glam::Vec2;
-use stowbench_engine::OPENS;
+use stowbench_engine::{Format, OPENS};
 
 use crate::camera::Camera;
+use crate::save_window::{Answer, SaveWindow};
 use crate::session::{OpenModel, Session};
 use crate::{text, viewport};
 
 const OPEN_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+const SAVE_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 
 pub struct StowBench {
     session: Session,
     camera: Camera,
+    save_window: Option<SaveWindow>,
+}
+
+/// What the person asked for by pressing a button or a key.
+#[derive(Default)]
+struct Asked {
+    open: bool,
+    save: bool,
 }
 
 impl StowBench {
@@ -34,6 +44,7 @@ impl StowBench {
         let mut app = Self {
             session: Session::default(),
             camera: Camera::fitting(1.0),
+            save_window: None,
         };
         if let Some(file) = file {
             app.open(&context.egui_ctx, file);
@@ -56,20 +67,63 @@ impl StowBench {
         }
     }
 
-    fn tools(&mut self, ui: &mut egui::Ui) -> bool {
+    /// True if there is a model, and nothing else is being saved.
+    fn can_save(&self) -> bool {
+        self.session.model().is_some() && self.session.saving().is_none()
+    }
+
+    fn choose_where_to_save(
+        &mut self,
+        context: &egui::Context,
+        frame: &eframe::Frame,
+        format: Format,
+    ) {
+        let Some(model) = self.session.model() else {
+            return;
+        };
+        let extension = format.file_type().extension();
+        let chosen = rfd::FileDialog::new()
+            .add_filter(extension.to_uppercase(), &[extension])
+            .set_directory(&model.folder)
+            .set_file_name(text::copy_name(&model.file_name, extension))
+            .set_parent(frame)
+            .save_file();
+        let Some(mut path) = chosen else {
+            return;
+        };
+        // The dialog has asked before replacing a file with the chosen name,
+        // but not if the name has to change here.
+        let mut may_replace = true;
+        let is_right = path
+            .extension()
+            .is_some_and(|found| found.eq_ignore_ascii_case(extension));
+        if !is_right {
+            path.as_mut_os_string().push(format!(".{extension}"));
+            may_replace = false;
+        }
+        let context = context.clone();
+        self.session.save(path, format, may_replace, move || {
+            context.request_repaint();
+        });
+    }
+
+    fn tools(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         ui.add_space(8.0);
-        let open = ui
-            .add_sized(
-                [ui.available_width(), 32.0],
-                egui::Button::new(text::OPEN_BUTTON),
-            )
+        let size = [ui.available_width(), 32.0];
+        asked.open |= ui
+            .add_sized(size, egui::Button::new(text::OPEN_BUTTON))
             .on_hover_text(text::OPEN_HINT)
             .clicked();
+        ui.add_enabled_ui(self.can_save(), |ui| {
+            asked.save |= ui
+                .add_sized(size, egui::Button::new(text::SAVE_BUTTON))
+                .on_hover_text(text::SAVE_HINT)
+                .clicked();
+        });
         ui.add_space(12.0);
         ui.label(RichText::new(text::TOOLS).strong());
         // The only tool so far. The others will be listed under it.
         let _ = ui.selectable_label(true, text::TOOL_VIEW);
-        open
     }
 
     fn details(&mut self, ui: &mut egui::Ui) {
@@ -91,18 +145,18 @@ impl StowBench {
                 (text::WIDTH, &width),
                 (text::DEPTH, &depth),
                 (text::HEIGHT, &height),
-                (text::TRIANGLES, &text::count(model.triangle_count)),
+                (text::TRIANGLES, &text::count(model.model.triangle_count())),
             ],
         );
         for note in &model.notes {
             ui.add_space(4.0);
             ui.label(RichText::new(note).small());
         }
-        if !model.palette.is_empty() {
+        if !model.model.palette.is_empty() {
             ui.add_space(16.0);
             filament_list(ui, model);
         }
-        if model.part_names.len() > 1 {
+        if model.model.parts.len() > 1 {
             ui.add_space(16.0);
             part_list(ui, model);
         }
@@ -163,6 +217,26 @@ impl StowBench {
                     ui.label(text::opening(file));
                 });
             });
+        }
+        if let Some(file) = self.session.saving() {
+            message(ui, "saving", rect, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(text::saving(file));
+                });
+            });
+        }
+        if let Some(file) = self.session.saved() {
+            let mut dismiss = false;
+            message(ui, "saved", rect, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(text::saved(file));
+                    dismiss = ui.button(text::DISMISS).clicked();
+                });
+            });
+            if dismiss {
+                self.session.dismiss_saved();
+            }
         }
         if let Some(problem) = self.session.problem() {
             let mut dismiss = false;
@@ -280,7 +354,10 @@ impl eframe::App for StowBench {
             self.open(&context, path);
         }
 
-        let mut choose = ui.input_mut(|input| input.consume_shortcut(&OPEN_SHORTCUT));
+        let mut asked = Asked {
+            open: ui.input_mut(|input| input.consume_shortcut(&OPEN_SHORTCUT)),
+            save: ui.input_mut(|input| input.consume_shortcut(&SAVE_SHORTCUT)),
+        };
         if ui.input(|input| input.key_pressed(Key::Home)) {
             self.camera.reset();
         }
@@ -288,7 +365,7 @@ impl eframe::App for StowBench {
         egui::Panel::left("tools")
             .resizable(false)
             .exact_size(140.0)
-            .show(ui, |ui| choose |= self.tools(ui));
+            .show(ui, |ui| self.tools(ui, &mut asked));
         egui::Panel::right("details")
             .default_size(250.0)
             .size_range(220.0..=400.0)
@@ -298,12 +375,27 @@ impl eframe::App for StowBench {
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let background = ui.visuals().extreme_bg_color;
             ui.painter().rect_filled(ui.max_rect(), 0.0, background);
-            choose |= self.model_view(ui);
+            asked.open |= self.model_view(ui);
         });
 
-        if choose {
+        if let Some(mut window) = self.save_window.take()
+            && let Some(model) = self.session.model()
+        {
+            match window.show(&context, model) {
+                Answer::Undecided => self.save_window = Some(window),
+                Answer::Cancel => {}
+                Answer::Save(format) => self.choose_where_to_save(&context, frame, format),
+            }
+        } else if asked.save && self.can_save() {
+            self.save_window = self.session.model().map(SaveWindow::new);
+            context.request_repaint();
+        } else if asked.open {
             self.choose_file(&context, frame);
         }
+    }
+
+    fn on_exit(&mut self) {
+        self.session.finish_saving();
     }
 }
 
@@ -320,8 +412,8 @@ fn pairs(ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]) {
 /// Every filament in the palette, with its color and number.
 fn filament_list(ui: &mut egui::Ui, model: &OpenModel) {
     ui.heading(text::FILAMENTS);
-    long_list(ui, "filaments", model.palette.len(), |ui, index| {
-        let filament = &model.palette[index];
+    long_list(ui, "filaments", model.model.palette.len(), |ui, index| {
+        let filament = &model.model.palette[index];
         ui.horizontal(|ui| {
             let size = egui::Vec2::splat(ui.spacing().icon_width);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -359,7 +451,7 @@ fn long_list(ui: &mut egui::Ui, id: &str, count: usize, mut row: impl FnMut(&mut
 fn part_list(ui: &mut egui::Ui, model: &mut OpenModel) {
     ui.horizontal(|ui| {
         ui.heading(text::PARTS);
-        ui.label(text::count(model.part_names.len()));
+        ui.label(text::count(model.model.parts.len()));
     });
     ui.horizontal(|ui| {
         if ui.button(text::SHOW_ALL).clicked() {
@@ -369,8 +461,8 @@ fn part_list(ui: &mut egui::Ui, model: &mut OpenModel) {
             model.visible.fill(false);
         }
     });
-    long_list(ui, "parts", model.part_names.len(), |ui, index| {
-        let name = &model.part_names[index];
+    long_list(ui, "parts", model.model.parts.len(), |ui, index| {
+        let name = &model.model.parts[index].name;
         ui.checkbox(&mut model.visible[index], name)
             .on_hover_text(name);
     });

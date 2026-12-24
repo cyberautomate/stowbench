@@ -1,4 +1,4 @@
-//! Reads OBJ files.
+//! Reads and writes OBJ files.
 //!
 //! An OBJ is a text file. Lines that start with `v` list corners, and lines
 //! that start with `f` list faces by the numbers of their corners. A face can
@@ -6,10 +6,12 @@
 //! Everything else, such as colors and curves, is skipped.
 
 use std::borrow::Cow;
+use std::io::{self, Write};
 use std::sync::Arc;
 
 use crate::model::{Mesh, Model, Part, Placement};
 use crate::open::OpenError;
+use crate::save::plain_name;
 
 struct Shape {
     name: String,
@@ -35,6 +37,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Model, OpenError> {
     for (number, line) in Lines::new(bytes) {
         let bad_line = || OpenError::BadLine { line: number };
         let line = String::from_utf8_lossy(&line);
+        let whole_line = &line;
         let line = line.split('#').next().unwrap_or_default();
         let mut words = line.trim_start_matches('\u{feff}').split_ascii_whitespace();
         match words.next() {
@@ -77,7 +80,8 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Model, OpenError> {
                 }
             }
             Some("o") => shapes.push(Shape {
-                name: line.trim().trim_start_matches('o').trim().to_owned(),
+                // A name can have a # in it.
+                name: whole_line.trim()[1..].trim().to_owned(),
                 triangles: Vec::new(),
             }),
             _ => {}
@@ -97,6 +101,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Model, OpenError> {
                 .iter()
                 .map(|triangle| triangle.map(|index| corners[index as usize]));
             Ok(Part {
+                group: 0,
                 filament: None,
                 paint: None,
                 mesh: Arc::new(Mesh::from_file(triangles)?),
@@ -108,6 +113,8 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Model, OpenError> {
     Ok(Model {
         parts,
         palette: Vec::new(),
+        groups: vec![None],
+        slicer: None,
     })
 }
 
@@ -235,4 +242,30 @@ fn flatten(face: &[u32], corners: &[[f32; 3]]) -> Vec<[f64; 2]> {
         .iter()
         .map(|point| [point[across] * flip, point[up]])
         .collect()
+}
+
+/// Writes every part where it sits in the model.
+pub(crate) fn write(model: &Model, file: &mut dyn Write) -> io::Result<()> {
+    writeln!(file, "# Saved by StowBench. Sizes are in millimetres.")?;
+    // Corners are numbered through the whole file, starting at 1.
+    let mut before = 1_u64;
+    for part in &model.parts {
+        let mut name = plain_name(&part.name);
+        if name.ends_with('\\') {
+            // It would join this line to the next one.
+            name.pop();
+            name.push('/');
+        }
+        writeln!(file, "o {name}")?;
+        for &point in part.mesh.points() {
+            let [x, y, z] = part.placement.apply(point);
+            writeln!(file, "v {x} {y} {z}")?;
+        }
+        for triangle in part.facing_triangles() {
+            let [a, b, c] = triangle.map(|index| before + u64::from(index));
+            writeln!(file, "f {a} {b} {c}")?;
+        }
+        before += part.mesh.points().len() as u64;
+    }
+    Ok(())
 }

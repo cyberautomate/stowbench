@@ -90,9 +90,22 @@ The standard also allows things that a filament printer can't do. If the corners
 
 Colors that change at a certain height, or inside a helper shape, are print settings, so they are not shown.
 
+## Why a 3MF is saved for one slicer
+
+A 3MF can hold parts that belong together, such as a lamp and its shade. The slicer must keep them in place beside each other. StowBench calls this a group. Slicers disagree on how to store one:
+
+- **The standard way** is an object made of components, each with its own position. Bambu Studio and OrcaSlicer read this, but take the names of the parts from their own file, `Metadata/model_settings.config`.
+- **PrusaSlicer** turns each component into a separate object and drops it onto the bed. A lampshade would land beside the lamp. So for PrusaSlicer, StowBench joins the group into one mesh, and lists which triangles belong to which part in `Metadata/Slic3r_PE_model.config`.
+
+No single file works well in all of them, which is why the save window asks. **Another program** writes only what the standard describes.
+
+A shape that is used many times is stored once, so copies hardly make the file larger.
+
 ## What StowBench keeps in a 3MF
 
 When you save a 3MF, StowBench writes the model for the slicer you choose: Bambu Studio or OrcaSlicer, PrusaSlicer, or general use. It lists what will be left out before it saves.
+
+Colors and filaments are not saved yet. That is [the next step](https://github.com/cyberautomate/stowbench/issues/16).
 
 | Kept | Left out |
 |---|---|
@@ -102,6 +115,10 @@ When you save a 3MF, StowBench writes the model for the slicer you choose: Bambu
 | Filament names and colors | Preview pictures |
 
 Settings are left out because they describe the model as it was. After a cut or a resize, many no longer apply. The [decision record](adr/0006-saved-3mf-drops-slicer-settings.md) explains the choice.
+
+## What StowBench keeps in an STL or OBJ
+
+An STL becomes one shape, and loses the names of its parts. An OBJ keeps the parts and their names. Neither records a unit, so StowBench writes millimetres, which slicers expect. Every part is written where it sits in the model.
 
 ## Files from strangers
 
