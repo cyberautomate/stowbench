@@ -46,7 +46,7 @@ This follows [a published description of Bambu and Orca files](https://dev.to/jo
 
 ## What StowBench keeps in a 3MF
 
-**Not decided yet.** See [the open question](https://github.com/cyberautomate/stowbench/issues/5). The proposal is:
+When you save a 3MF, StowBench writes the model for the slicer you choose: Bambu Studio or OrcaSlicer, PrusaSlicer, or general use. It lists what will be left out before it saves.
 
 | Kept | Left out |
 |---|---|
@@ -55,7 +55,7 @@ This follows [a published description of Bambu and Orca files](https://dev.to/jo
 | Painted colors | Painted supports and seams |
 | Filament names and colors | Preview pictures |
 
-Settings are left out because they describe the model as it was. After a cut or a resize, many no longer apply.
+Settings are left out because they describe the model as it was. After a cut or a resize, many no longer apply. The [decision record](adr/0006-saved-3mf-drops-slicer-settings.md) explains the choice.
 
 ## Files from strangers
 

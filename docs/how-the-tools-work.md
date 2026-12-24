@@ -27,6 +27,8 @@ That is why holes matter. If the skin has a gap, there is no clear inside, and t
 
 **What you do:** press Open, or drop a file on the window. Turn, pan and zoom with the mouse.
 
+The tools are listed on the left, the model is in the middle, and the options for the current tool are on the right. The app follows the Windows light or dark setting. Sizes are in millimetres, and you can switch to inches.
+
 **What happens:**
 
 1. StowBench reads the file and lists its parts.
@@ -35,7 +37,7 @@ That is why holes matter. If the skin has a gap, there is no clear inside, and t
 4. It reads the colors, if there are any.
 5. It runs the mesh check in the background.
 
-**Not decided yet:** [the window layout](https://github.com/cyberautomate/stowbench/issues/3) and [how large a model must stay smooth](https://github.com/cyberautomate/stowbench/issues/9).
+**Large models:** the target is 2 million triangles, about a 100 MB STL file, on an ordinary laptop with built-in graphics and 8 GB of memory. A model that size should open in under 5 seconds and turn smoothly. Larger models still open, with a warning. *([Why this target](https://github.com/cyberautomate/stowbench/issues/9))*
 
 ## Save a copy
 
@@ -49,7 +51,9 @@ That is why holes matter. If the skin has a gap, there is no clear inside, and t
 2. It writes to a temporary file and checks that the file can be read back.
 3. Only then does it give the file its final name. If something goes wrong, any file already there is untouched.
 
-**Not decided yet:** [whether you can save over the original](https://github.com/cyberautomate/stowbench/issues/4) and [what a 3MF keeps](https://github.com/cyberautomate/stowbench/issues/5).
+The app suggests a new file name, so your original stays as it was. It replaces an existing file only after you confirm.
+
+A 3MF keeps the shape, part names, positions and colors, but not the slicer's print settings. See [what StowBench keeps in a 3MF](file-formats.md#what-stowbench-keeps-in-a-3mf).
 
 ## Resize
 
@@ -113,7 +117,7 @@ Loose pieces stay unless you choose to remove them. The app then lists what it c
 
 **What happens:** paint is stored separately from the shape, so painting never changes the model's form.
 
-**Not decided yet:** [how sharp painted edges are](https://github.com/cyberautomate/stowbench/issues/6). The proposal is to let paint divide large triangles, so that a brush stroke has a smooth edge even on a flat wall.
+A flat wall may be only two large triangles. Paint can divide a triangle into smaller pieces, so a brush stroke has a smooth edge even there. Only the paint is divided. The triangles that make the shape stay the same. *([Why paint works this way](adr/0005-paint-can-divide-triangles.md))*
 
 ## Cut
 
@@ -151,7 +155,7 @@ The model must be closed first, so a model with problems is sent to Repair.
 
 **What happens:** StowBench makes a socket in that face and another exactly opposite it in the partner face. It adds a peg as a separate part. The socket is slightly larger than the peg, because printed plastic is never perfectly exact. That extra space is the clearance. The right amount depends on your printer, so you can print a small test piece to find it.
 
-**Not decided yet:** [loose pegs or built-in pins](https://github.com/cyberautomate/stowbench/issues/8).
+Pegs are loose, not built into a part. Parts are usually printed resting on the cut face, and a pin sticking out of it would get in the way. Pegs can be round, triangular or rectangular. The clearance starts at 0.2 mm on each side, a number that will be confirmed with test prints before release. *([Why loose pegs](https://github.com/cyberautomate/stowbench/issues/8))*
 
 ## Fit to printer
 

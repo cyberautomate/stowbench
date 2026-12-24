@@ -31,7 +31,7 @@ Each build ticket says what to build, how it works and what must be true when it
 4. Use the words in the glossary. Add a new term if you need one.
 5. Link the ticket in the pull request.
 
-**When a decision is made**, record the answer on its issue, update the docs and close the issue. Write a [decision record](docs/adr/) only if the choice is hard to reverse, would surprise a newcomer, and had real alternatives.
+**When a decision is made**, record the answer in its issue, update the docs and close the issue. Write a [decision record](docs/adr/) only if the choice is hard to reverse, would surprise a newcomer, and had real alternatives.
 
 ## Rules that do not bend
 

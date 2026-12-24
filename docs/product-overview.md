@@ -34,4 +34,10 @@ StowBench puts those jobs in one app. You open a file once, use the tools you ne
 - It does not slice models or control printers. Your slicer still does that.
 - It does not edit CAD files such as STEP.
 - It has no accounts, cloud storage or online features.
-- The first release is for Windows only, and has no tools made for resin printers.
+- The first release is for 64-bit Windows 10 and 11 only, is in English, and has no tools made for resin printers.
+
+## How you will get it
+
+StowBench will be on GitHub as an installer and as a zip that runs without installing. The source code becomes public when step 1 works.
+
+The first release will not be signed, so Windows will show a warning when you run it. Free signing for open source projects requires a release to exist first. Each download will have a checksum, which lets you confirm that the file is the one we published. *([More about this choice](https://github.com/cyberautomate/stowbench/issues/10))*
