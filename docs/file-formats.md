@@ -24,6 +24,18 @@ A 3MF file is a zip archive. If you rename a copy to end in `.zip`, you can look
 - **Extra part files, sometimes.** Bambu Studio stores each part in its own file and has the main file point to it. [Programs that don't follow those links can't open the model](https://dev.to/bubudong/why-prusaslicer-cant-open-your-bambu-3mf-and-how-i-flattened-the-3mf-production-extension-in-the-3p36).
 - **Slicer data.** Print settings, plates, supports and preview pictures. Each slicer has its own way of storing these.
 
+StowBench reads the shapes, the parts, their names and positions, and the unit. It follows links between files inside the archive. Part names are not where the 3MF standard puts them: Bambu Studio and OrcaSlicer keep them in `Metadata/model_settings.config`, and PrusaSlicer in `Metadata/Slic3r_PE_model.config`. PrusaSlicer also joins all the pieces of an object into one mesh, and that second file says which triangles belong to which piece.
+
+Shapes that only guide the slicer, such as support blockers, are left out, and the app says how many there were.
+
+A few 3MF features describe shapes without ordinary triangles, such as beam lattices. StowBench doesn't know these. It opens the rest of the model and says that it may be incomplete.
+
+StowBench has [its own 3MF reader](adr/0007-our-own-3mf-reader.md).
+
+## What is inside an OBJ
+
+An OBJ is a text file. Lines that start with `v` are points, lines that start with `f` are faces, and a line that starts with `o` begins a new part. A face can have more than three corners, even with dents in its outline, so StowBench divides it into triangles. If a line can't be read, the app says which line it is.
+
 ## How colors are stored
 
 There is a standard way to color a 3MF, but slicers mostly store painted color in their own way:
@@ -59,4 +71,4 @@ Settings are left out because they describe the model as it was. After a cut or 
 
 ## Files from strangers
 
-People download models from all over the web, so StowBench treats every file as possibly damaged or harmful. It limits how much an archive may unpack, never runs anything found in a file, and never follows a link to somewhere outside it.
+People download models from all over the web, so StowBench treats every file as possibly damaged or harmful. An archive may unpack to at most 100 MB, or 100 times its own size if that is more. A model may have at most 10,000 parts, and parts can't contain themselves. StowBench never runs anything found in a file, and never follows a link to somewhere outside it.

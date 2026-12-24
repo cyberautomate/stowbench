@@ -1,6 +1,6 @@
 # How the tools work
 
-This page explains what each tool does and what happens inside it. So far, only opening and viewing STL files is built. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
+This page explains what each tool does and what happens inside it. So far, only opening and viewing files is built, without their colors. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
 
 Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
 
@@ -25,7 +25,7 @@ That is why holes matter. If the skin has a gap, there is no clear inside, and t
 
 *Tickets: [open STL](https://github.com/cyberautomate/stowbench/issues/11), [open OBJ and 3MF](https://github.com/cyberautomate/stowbench/issues/12), [show colors](https://github.com/cyberautomate/stowbench/issues/15), [large models](https://github.com/cyberautomate/stowbench/issues/19)*
 
-**What you do:** press Open, or drop a file on the window. Turn, pan and zoom with the mouse.
+**What you do:** press Open, or drop a file on the window. Turn, pan and zoom with the mouse. If the file has more than one part, they are listed by name on the right. Clear the box beside a part to hide it.
 
 The tools are listed on the left, the model is in the middle, and the options for the current tool are on the right. The app follows the Windows light or dark setting. Sizes are in millimetres, and you can switch to inches.
 
@@ -33,9 +33,13 @@ The tools are listed on the left, the model is in the middle, and the options fo
 
 1. StowBench reads the file and lists its parts.
 2. It joins triangles whose corners are in the same place. STL files store every triangle separately, so this step finds out which ones touch.
-3. It converts sizes to millimetres. STL files do not record a unit, so their numbers are treated as millimetres.
-4. It reads the colors, if there are any.
-5. It runs the mesh check in the background.
+3. It converts sizes to millimetres. STL and OBJ files do not record a unit, so their numbers are treated as millimetres, and the app says so.
+4. It reads the colors, if there are any. *(Not built yet)*
+5. It runs the mesh check in the background. *(Not built yet)*
+
+**Parts without a name** are named after the file. If two parts have the same name, the second becomes "name (2)".
+
+**Shapes that are not part of the print:** slicer projects can hold shapes that only guide the slicer, such as support blockers and areas with other settings. StowBench leaves them out and says how many there were.
 
 **Large models:** the target is 2 million triangles, about a 100 MB STL file, on an ordinary laptop with built-in graphics and 8 GB of memory. A model that size should open in under 5 seconds and turn smoothly. Larger models still open, with a warning. *([Why this target](https://github.com/cyberautomate/stowbench/issues/9))*
 

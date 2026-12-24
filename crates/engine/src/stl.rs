@@ -38,7 +38,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Mesh, OpenError> {
             let found = (bytes.len() - START) / RECORD;
             // A wildly larger count means these bytes were never a count.
             if u64::from(count) > found as u64 * 1000 {
-                Err(OpenError::NotStl)
+                Err(OpenError::WrongType)
             } else {
                 Err(OpenError::CutShort {
                     expected: count as usize,
@@ -46,7 +46,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Mesh, OpenError> {
                 })
             }
         }
-        _ => Err(OpenError::NotStl),
+        _ => Err(OpenError::WrongType),
     }
 }
 
@@ -61,7 +61,7 @@ fn binary_length(count: u32) -> u64 {
 
 /// Expects the caller to have checked that every triangle is there.
 fn read_binary(bytes: &[u8]) -> Result<Mesh, OpenError> {
-    let count = binary_count(bytes).ok_or(OpenError::NotStl)? as usize;
+    let count = binary_count(bytes).ok_or(OpenError::WrongType)? as usize;
     let records = &bytes[START..START + count * RECORD];
     let number = |record: &[u8], at: usize| {
         f32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]])
@@ -72,7 +72,7 @@ fn read_binary(bytes: &[u8]) -> Result<Mesh, OpenError> {
             std::array::from_fn(|axis| number(record, 12 + corner * 12 + axis * 4))
         })
     });
-    build(triangles)
+    Mesh::from_file(triangles)
 }
 
 fn looks_like_text(bytes: &[u8]) -> bool {
@@ -124,23 +124,5 @@ fn read_text(bytes: &[u8]) -> Result<Mesh, OpenError> {
     if in_facet || in_solid {
         return Err(OpenError::Unfinished);
     }
-    build(triangles.into_iter())
-}
-
-fn build(triangles: impl ExactSizeIterator<Item = Triangle> + Clone) -> Result<Mesh, OpenError> {
-    if triangles.len() == 0 {
-        return Err(OpenError::NoTriangles);
-    }
-    if triangles.len() > (u32::MAX / 3) as usize {
-        return Err(OpenError::TooLarge);
-    }
-    let bad = triangles
-        .clone()
-        .position(|triangle| !triangle.as_flattened().iter().all(|c| c.is_finite()));
-    if let Some(index) = bad {
-        return Err(OpenError::BadPosition {
-            triangle: index + 1,
-        });
-    }
-    Ok(Mesh::from_separate_triangles(triangles))
+    Mesh::from_file(triangles.into_iter())
 }

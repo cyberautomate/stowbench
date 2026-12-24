@@ -1,31 +1,9 @@
 //! Opens STL files the way the app does, and checks what a person would see.
 
-use std::fs;
-use std::path::PathBuf;
-
 use stowbench_engine::{Model, OpenError, open_file};
 
-type Triangle = [[f32; 3]; 3];
-
-/// A box with one corner at `at`, as 12 separate triangles.
-fn box_triangles(at: [f32; 3], size: [f32; 3]) -> Vec<Triangle> {
-    let corner = |bits: usize| {
-        std::array::from_fn(|axis| at[axis] + size[axis] * ((bits >> axis) & 1) as f32)
-    };
-    // Corners of each side, in order around it, seen from outside.
-    [
-        [0, 2, 3, 1],
-        [4, 5, 7, 6],
-        [0, 1, 5, 4],
-        [2, 6, 7, 3],
-        [0, 4, 6, 2],
-        [1, 3, 7, 5],
-    ]
-    .into_iter()
-    .flat_map(|[a, b, c, d]| [[a, b, c], [a, c, d]])
-    .map(|triangle| triangle.map(corner))
-    .collect()
-}
+mod common;
+use common::{Triangle, box_triangles};
 
 fn binary(header: &str, triangles: &[Triangle]) -> Vec<u8> {
     let mut bytes = header.as_bytes().to_vec();
@@ -51,26 +29,8 @@ fn text(triangles: &[Triangle]) -> String {
     out + "endsolid test\n"
 }
 
-/// Writes a file, opens it, and removes it again.
 fn open_as(name: &str, bytes: impl AsRef<[u8]>) -> Result<Model, OpenError> {
-    let folder = folder();
-    let path = folder.join(name);
-    fs::write(&path, bytes).unwrap();
-    let result = open_file(&path);
-    fs::remove_dir_all(folder).unwrap();
-    result
-}
-
-fn folder() -> PathBuf {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let folder = std::env::temp_dir().join(format!(
-        "stowbench-test-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&folder).unwrap();
-    folder
+    common::open_as(name, bytes).map(|opened| opened.model)
 }
 
 fn assert_is_the_box(model: &Model) {
@@ -237,7 +197,7 @@ fn explains_a_file_that_is_not_an_stl() {
         "words ".repeat(100).into_bytes(),
         picture,
     ] {
-        assert!(matches!(open_as("a.stl", bytes), Err(OpenError::NotStl)));
+        assert!(matches!(open_as("a.stl", bytes), Err(OpenError::WrongType)));
     }
 }
 
@@ -255,26 +215,5 @@ fn explains_other_types_and_missing_files() {
 #[test]
 fn survives_random_damage() {
     let originals = [binary("solid", &the_box()), text(&the_box()).into_bytes()];
-    let mut random = 0x2545_f491_4f6c_dd1d_u64;
-    let mut next = |limit: usize| {
-        random ^= random << 13;
-        random ^= random >> 7;
-        random ^= random << 17;
-        (random % limit as u64) as usize
-    };
-    let folder = folder();
-    let path = folder.join("damaged.stl");
-    for round in 0..2000 {
-        let mut bytes = originals[round % 2].clone();
-        for _ in 0..=next(4) {
-            let at = next(bytes.len());
-            bytes[at] = next(256) as u8;
-        }
-        bytes.truncate(next(bytes.len() * 2).max(1));
-        fs::write(&path, bytes).unwrap();
-        if let Err(error) = open_file(&path) {
-            assert!(!error.to_string().is_empty());
-        }
-    }
-    fs::remove_dir_all(folder).unwrap();
+    common::survives_random_damage("damaged.stl", &originals, 2000);
 }

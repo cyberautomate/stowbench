@@ -1,6 +1,9 @@
 use std::collections::hash_map::Entry;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
+
+use crate::open::OpenError;
 
 /// Everything in the file that is open. All lengths are in millimetres.
 #[derive(Clone, Debug, PartialEq)]
@@ -12,8 +15,17 @@ pub struct Model {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
     pub name: String,
-    pub mesh: Mesh,
+    /// Shared, because a file can repeat one shape in many places.
+    pub mesh: Arc<Mesh>,
+    pub placement: Placement,
 }
+
+/// Where a [`Part`] sits in the model, and how it is turned and scaled.
+///
+/// Each row is one axis: three numbers that multiply x, y and z, then a
+/// distance to move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement(pub [[f64; 4]; 3]);
 
 /// The surface of a [`Part`]: points, and triangles that refer to them.
 ///
@@ -41,20 +53,91 @@ impl Model {
     pub fn bounds(&self) -> Option<Bounds> {
         self.parts
             .iter()
-            .filter_map(|p| p.mesh.bounds())
+            .filter_map(Part::bounds)
             .reduce(Bounds::union)
     }
 }
 
+impl Part {
+    /// The box around the part where it sits in the model.
+    pub fn bounds(&self) -> Option<Bounds> {
+        if self.placement == Placement::IDENTITY {
+            return self.mesh.bounds();
+        }
+        Bounds::around(
+            self.mesh
+                .points()
+                .iter()
+                .map(|&point| self.placement.apply(point)),
+        )
+    }
+}
+
+impl Placement {
+    pub const IDENTITY: Self = Self([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+
+    pub fn scale(factor: f64) -> Self {
+        Self(Self::IDENTITY.0.map(|row| row.map(|value| value * factor)))
+    }
+
+    /// The placement that does `self` first and then `outer`.
+    pub fn then(&self, outer: &Self) -> Self {
+        Self(std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                let inner = (0..3)
+                    .map(|i| outer.0[row][i] * self.0[i][column])
+                    .sum::<f64>();
+                inner + if column == 3 { outer.0[row][3] } else { 0.0 }
+            })
+        }))
+    }
+
+    pub fn apply(&self, point: [f32; 3]) -> [f32; 3] {
+        self.0.map(|[x, y, z, distance]| {
+            let [px, py, pz] = point.map(f64::from);
+            (x * px + y * py + z * pz + distance) as f32
+        })
+    }
+
+    /// True if the part is turned into its mirror image.
+    pub fn is_mirrored(&self) -> bool {
+        let [a, b, c] = self.0;
+        let volume = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+            + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        volume < 0.0
+    }
+}
+
 impl Mesh {
+    /// Makes a mesh from triangles in a file, after checking that they are
+    /// usable.
+    pub(crate) fn from_file(
+        triangles: impl ExactSizeIterator<Item = [[f32; 3]; 3]> + Clone,
+    ) -> Result<Self, OpenError> {
+        if triangles.len() == 0 {
+            return Err(OpenError::NoTriangles);
+        }
+        if triangles.len() > (u32::MAX / 3) as usize {
+            return Err(OpenError::TooLarge);
+        }
+        let bad = triangles
+            .clone()
+            .position(|triangle| !triangle.as_flattened().iter().all(|c| c.is_finite()));
+        if let Some(index) = bad {
+            return Err(OpenError::BadPosition {
+                triangle: index + 1,
+            });
+        }
+        Ok(Self::from_separate_triangles(triangles))
+    }
+
     /// Joins separate triangles into a mesh. Corners in exactly the same place
     /// become one shared point.
-    ///
-    /// The caller must make sure that three times the number of triangles fits
-    /// in a `u32`.
-    pub(crate) fn from_separate_triangles(
-        triangles: impl ExactSizeIterator<Item = [[f32; 3]; 3]>,
-    ) -> Self {
+    fn from_separate_triangles(triangles: impl ExactSizeIterator<Item = [[f32; 3]; 3]>) -> Self {
         // A closed mesh has about half as many points as triangles.
         let expected_points = triangles.len() / 2 + 3;
         let mut points = Vec::with_capacity(expected_points);
@@ -92,21 +175,20 @@ impl Mesh {
     }
 
     pub fn bounds(&self) -> Option<Bounds> {
-        let first = *self.points.first()?;
-        let start = Bounds {
-            min: first,
-            max: first,
-        };
-        Some(self.points.iter().fold(start, |bounds, &point| {
-            bounds.union(Bounds {
-                min: point,
-                max: point,
-            })
-        }))
+        Bounds::around(self.points.iter().copied())
     }
 }
 
 impl Bounds {
+    fn around(points: impl Iterator<Item = [f32; 3]>) -> Option<Self> {
+        points
+            .map(|point| Self {
+                min: point,
+                max: point,
+            })
+            .reduce(Self::union)
+    }
+
     /// Width, depth and height.
     pub fn size(&self) -> [f32; 3] {
         std::array::from_fn(|axis| self.max[axis] - self.min[axis])

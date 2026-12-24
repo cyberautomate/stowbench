@@ -4,7 +4,7 @@ StowBench is a free, open source Windows app for people with 3D printers. It ope
 
 It runs entirely on your computer. It has no account, no ads and no tracking, and it never uses the internet.
 
-> **Status: early development.** The app can open an STL file and show it. The other tools are planned, and there is no public release yet. Follow the work in the [overall spec](https://github.com/cyberautomate/stowbench/issues/1).
+> **Status: early development.** The app can open STL, OBJ and 3MF files and show them. It doesn't show their colors yet. The other tools are planned, and there is no public release yet. Follow the work in the [overall spec](https://github.com/cyberautomate/stowbench/issues/1).
 
 ## What the first release will do
 

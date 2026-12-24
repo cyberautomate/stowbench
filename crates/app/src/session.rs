@@ -8,14 +8,19 @@ use std::thread;
 use stowbench_engine::{Bounds, open_file};
 
 use crate::text;
-use crate::viewport::ViewMesh;
+use crate::viewport::ViewModel;
 
 /// A model that is open, with what the panels and the 3D view need from it.
 pub struct OpenModel {
     pub file_name: String,
     pub triangle_count: usize,
     pub bounds: Bounds,
-    pub view_mesh: Arc<ViewMesh>,
+    pub part_names: Vec<String>,
+    /// Whether each part is shown in the 3D view.
+    pub visible: Vec<bool>,
+    /// What the person should know about how the file was opened.
+    pub notes: Vec<String>,
+    pub view: Arc<ViewModel>,
 }
 
 pub struct Problem {
@@ -87,6 +92,10 @@ impl Session {
         self.model.as_ref()
     }
 
+    pub fn model_mut(&mut self) -> Option<&mut OpenModel> {
+        self.model.as_mut()
+    }
+
     /// The name of the file being opened, if there is one.
     pub fn opening(&self) -> Option<&str> {
         self.opening.as_ref().map(|o| o.file_name.as_str())
@@ -119,7 +128,8 @@ fn file_name(path: &Path) -> String {
 }
 
 fn prepare(path: &Path, file_name: String) -> Result<OpenModel, String> {
-    let model = open_file(path).map_err(|error| error.to_string())?;
+    let opened = open_file(path).map_err(|error| error.to_string())?;
+    let model = opened.model;
     let bounds = model
         .bounds()
         .ok_or_else(|| text::ERROR_UNEXPECTED.to_owned())?;
@@ -127,7 +137,10 @@ fn prepare(path: &Path, file_name: String) -> Result<OpenModel, String> {
         file_name,
         triangle_count: model.triangle_count(),
         bounds,
-        view_mesh: Arc::new(ViewMesh::new(&model, bounds)),
+        view: Arc::new(ViewModel::new(&model, bounds)),
+        visible: vec![true; model.parts.len()],
+        part_names: model.parts.into_iter().map(|part| part.name).collect(),
+        notes: opened.notes.iter().map(ToString::to_string).collect(),
     })
 }
 
