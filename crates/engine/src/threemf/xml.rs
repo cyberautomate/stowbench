@@ -7,7 +7,7 @@ use std::str::FromStr;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
-use crate::model::Placement;
+use crate::model::{Placement, Printer};
 use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Spot};
 
 /// The file is not what it should be. The caller knows which file it is.
@@ -175,6 +175,7 @@ pub fn read_model(text: &mut dyn BufRead) -> Result<Contents, Damaged> {
                     contents.has_unreadable_colors |= color.is_none();
                     list.entries.push(Filament {
                         name: text_of(tag, "name")?,
+                        profile: None,
                         color: color.unwrap_or(UNKNOWN_COLOR),
                     });
                 }
@@ -340,8 +341,15 @@ pub fn read_settings(text: &mut dyn BufRead, settings: &mut Settings) -> Result<
     })
 }
 
-/// Reads the filaments from the settings of Bambu Studio or OrcaSlicer.
-pub fn read_bambu_filaments(text: &mut dyn BufRead) -> Result<Vec<Filament>, Damaged> {
+/// The part of a slicer's settings that StowBench uses.
+#[derive(Default)]
+pub struct Project {
+    pub filaments: Vec<Filament>,
+    pub printer: Option<Printer>,
+}
+
+/// Reads the settings of Bambu Studio or OrcaSlicer.
+pub fn read_bambu_project(text: &mut dyn BufRead) -> Result<Project, Damaged> {
     let settings: serde_json::Value =
         serde_json::from_str(&small_file(text)?).map_err(|_| Damaged)?;
     let list = |key: &str| -> Vec<String> {
@@ -351,12 +359,37 @@ pub fn read_bambu_filaments(text: &mut dyn BufRead) -> Result<Vec<Filament>, Dam
             .map(|value| value.as_str().unwrap_or_default().to_owned())
             .collect()
     };
-    filaments(&list("filament_colour"), &list("filament_settings_id"))
+    let text = |key: &str| settings.get(key)?.as_str().filter(|text| !text.is_empty());
+    let names = list("filament_settings_id");
+    let mut filaments = filaments(&list("filament_colour"), &names)?;
+
+    // People can make their own profiles, based on one that comes with the
+    // slicer. Those are the only ones that work without all their settings.
+    // This list has the print settings, each filament, and the printer.
+    let bases = list("inherits_group");
+    let base = |index: usize| bases.get(index).filter(|name| !name.is_empty()).cloned();
+    let ids = list("filament_ids");
+    for (index, filament) in filaments.iter_mut().enumerate() {
+        // A profile that someone made from nothing
+        let is_own = ids.get(index).is_some_and(|id| id.starts_with('P'));
+        let name = names.get(index).filter(|name| !name.is_empty() && !is_own);
+        filament.profile = base(index + 1).or_else(|| name.cloned());
+    }
+    let printer = base(names.len() + 1).or_else(|| text("printer_settings_id").map(str::to_owned));
+    let process = base(0).or_else(|| text("print_settings_id").map(str::to_owned));
+    Ok(Project {
+        filaments,
+        printer: printer.zip(process).map(|(name, process)| Printer {
+            name,
+            process,
+            plate: text("curr_bed_type").map(str::to_owned),
+        }),
+    })
 }
 
-/// Reads the filaments from the settings of PrusaSlicer. Each line is a
-/// semicolon, a name, an equals sign and a value.
-pub fn read_prusa_filaments(text: &mut dyn BufRead) -> Result<Vec<Filament>, Damaged> {
+/// Reads the settings of PrusaSlicer. Each line is a semicolon, a name, an
+/// equals sign and a value.
+pub fn read_prusa_project(text: &mut dyn BufRead) -> Result<Project, Damaged> {
     let text = small_file(text)?;
     let list = |key: &str| -> Vec<String> {
         let line = text.lines().find_map(|line| {
@@ -380,9 +413,12 @@ pub fn read_prusa_filaments(text: &mut dyn BufRead) -> Result<Vec<Filament>, Dam
         }
     }
     if colors.iter().all(String::is_empty) {
-        return Ok(Vec::new());
+        return Ok(Project::default());
     }
-    filaments(&colors, &list("filament_settings_id"))
+    Ok(Project {
+        filaments: filaments(&colors, &list("filament_settings_id"))?,
+        printer: None,
+    })
 }
 
 /// Settings are small. This keeps a harmful file from using much memory.
@@ -411,6 +447,7 @@ fn filaments(colors: &[String], names: &[String]) -> Result<Vec<Filament>, Damag
             .and_then(|name| name.split('@').next())
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty()),
+        profile: None,
         color: read_color(color).unwrap_or(UNKNOWN_COLOR),
     });
     Ok(filaments.collect())

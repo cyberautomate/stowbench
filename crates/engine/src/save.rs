@@ -4,8 +4,9 @@ use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::model::{Model, Slicer};
+use crate::model::{Model, Part, Placement, Slicer};
 use crate::open::{FileType, read};
+use crate::paint::{FilamentNumber, Spot};
 use crate::{obj, stl, threemf};
 
 /// What to save a copy as.
@@ -34,6 +35,10 @@ pub enum Loss {
     /// Everything becomes one shape, without part names.
     Parts,
     Colors,
+    /// The names of the filaments. Their colors are kept.
+    FilamentNames,
+    /// Triangles are painted in one color each.
+    FinePaint,
     /// The file will not say that its sizes are in millimetres.
     Unit,
     /// Settings that a slicer stored in the original file.
@@ -45,6 +50,10 @@ impl fmt::Display for Loss {
         f.write_str(match self {
             Self::Parts => "Separate parts and their names. Everything becomes one shape.",
             Self::Colors => "Colors and the filament list.",
+            Self::FilamentNames => "The names of the filaments. Their colors are kept.",
+            Self::FinePaint => {
+                "Smooth edges between painted colors. Without a slicer's own form, each triangle can only have one color."
+            }
             Self::Unit => {
                 "The unit. Sizes are saved in millimetres, which is what slicers expect, but the file won't say so."
             }
@@ -61,11 +70,20 @@ pub fn losses(model: &Model, format: Format) -> Vec<Loss> {
     if format == Format::Stl && model.parts.len() > 1 {
         losses.push(Loss::Parts);
     }
-    if !model.palette.is_empty() {
-        losses.push(Loss::Colors);
-    }
     if matches!(format, Format::Stl | Format::Obj) {
+        if !model.palette.is_empty() {
+            losses.push(Loss::Colors);
+        }
         losses.push(Loss::Unit);
+    }
+    if format == Format::ThreeMf(Some(Slicer::Prusa))
+        && model.palette.iter().any(|filament| filament.name.is_some())
+    {
+        losses.push(Loss::FilamentNames);
+    }
+    let has_divided = |part: &Part| part.paint.as_ref().is_some_and(|p| p.has_divided());
+    if format == Format::ThreeMf(None) && model.parts.iter().any(has_divided) {
+        losses.push(Loss::FinePaint);
     }
     if model.slicer.is_some() {
         losses.push(Loss::SlicerData);
@@ -150,6 +168,7 @@ pub fn save_copy(
     if !may_replace && path.exists() {
         return Err(SaveError::AlreadyThere);
     }
+    let model = &on_the_bed(model, format);
     let folder = path.parent().unwrap_or(Path::new(""));
     let (temporary, file) = Temporary::new(folder).map_err(SaveError::NotWritten)?;
 
@@ -166,7 +185,7 @@ pub fn save_copy(
     .map_err(SaveError::NotWritten)?;
 
     let copy = read(&temporary.0, format.file_type()).map_err(|_| SaveError::NotTheSame)?;
-    if !is_same_shape(model, &copy.model) {
+    if !is_same_shape(model, &copy.model) || !has_same_colors(model, &copy.model, format) {
         return Err(SaveError::NotTheSame);
     }
     drop(copy);
@@ -184,6 +203,70 @@ pub(crate) fn placed_triangles(model: &Model) -> impl Iterator<Item = [[f32; 3];
 fn is_same_shape(model: &Model, copy: &Model) -> bool {
     model.triangle_count() == copy.triangle_count()
         && placed_triangles(model).eq(placed_triangles(copy))
+}
+
+/// Slicers show a model with colors exactly where the file says, and don't
+/// move it to the middle of the bed. So this does that, unless the model comes
+/// from the same slicer and has its place already.
+fn on_the_bed(model: &Model, format: Format) -> Model {
+    let mut model = model.clone();
+    let middle = match format {
+        Format::ThreeMf(Some(Slicer::Bambu)) if model.printer.is_none() => 128.0,
+        Format::ThreeMf(Some(Slicer::Prusa)) if model.slicer != Some(Slicer::Prusa) => 100.0,
+        _ => return model,
+    };
+    if model.palette.is_empty() {
+        return model;
+    }
+    if let Some(bounds) = model.bounds() {
+        let [x, y, _] = bounds.center();
+        let shift = Placement::shift([middle - x, middle - y, -bounds.min[2]]);
+        for part in &mut model.parts {
+            part.placement = part.placement.then(&shift);
+        }
+    }
+    model
+}
+
+fn has_same_colors(model: &Model, copy: &Model, format: Format) -> bool {
+    let Format::ThreeMf(slicer) = format else {
+        return true;
+    };
+    if model.palette.is_empty() {
+        return true;
+    }
+    let color = |model: &Model, filament: Option<FilamentNumber>| {
+        // Slicers use the first filament for anything that has none.
+        let filament = filament.or(slicer.and(Some(FilamentNumber::MIN)))?;
+        Some(model.palette.get(usize::from(filament.get()) - 1)?.color)
+    };
+    if slicer.is_some() {
+        // The numbers have to be the same too.
+        let colors = |model: &Model| -> Vec<_> { model.palette.iter().map(|f| f.color).collect() };
+        if colors(model) != colors(copy) {
+            return false;
+        }
+    }
+    model.parts.iter().zip(&copy.parts).all(|(part, other)| {
+        let spot = |part: &Part, index| match &part.paint {
+            Some(paint) => paint.spot(index),
+            None => Spot::Whole(None),
+        };
+        // Joining a mirrored part to others turns its triangles around.
+        let is_turned = part.placement.is_mirrored() != other.placement.is_mirrored();
+        color(model, part.filament) == color(copy, other.filament)
+            && (0..part.mesh.triangles().len()).all(|index| {
+                let (mut spot, other) = (spot(part, index), spot(other, index));
+                if slicer.is_none() {
+                    return color(model, spot.main_filament())
+                        == color(copy, other.main_filament());
+                }
+                if is_turned {
+                    spot = spot.turned_around();
+                }
+                spot == other
+            })
+    })
 }
 
 /// A file that is deleted when this is dropped, unless it was renamed.

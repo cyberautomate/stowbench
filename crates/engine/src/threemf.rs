@@ -23,11 +23,15 @@ use crate::open::{Note, OpenError, Opened};
 use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Paint, Spot};
 use package::Package;
 pub(crate) use write::write;
-use xml::{ColorAt, Contents, Damaged, Object, Settings};
+use xml::{ColorAt, Contents, Damaged, Object, Project, Settings};
 
 /// Where slicers describe the pieces of each object.
 const BAMBU_PARTS: &str = "Metadata/model_settings.config";
 const PRUSA_PARTS: &str = "Metadata/Slic3r_PE_model.config";
+
+/// Where slicers keep the filaments and all other settings.
+const BAMBU_PROJECT: &str = "Metadata/project_settings.config";
+const PRUSA_PROJECT: &str = "Metadata/Slic3r_PE.config";
 
 /// Repeated and nested objects let a tiny file describe an endless model, so
 /// there has to be a limit somewhere.
@@ -48,18 +52,15 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
     }
 
     let mut colors = Colors::default();
-    type Reader = fn(&mut dyn BufRead) -> Result<Vec<Filament>, Damaged>;
+    let mut printer = None;
+    type Reader = fn(&mut dyn BufRead) -> Result<Project, Damaged>;
     for (name, reader, owner) in [
         (
-            "Metadata/project_settings.config",
-            xml::read_bambu_filaments as Reader,
+            BAMBU_PROJECT,
+            xml::read_bambu_project as Reader,
             Slicer::Bambu,
         ),
-        (
-            "Metadata/Slic3r_PE.config",
-            xml::read_prusa_filaments,
-            Slicer::Prusa,
-        ),
+        (PRUSA_PROJECT, xml::read_prusa_project, Slicer::Prusa),
     ] {
         if !package.contains(name) {
             continue;
@@ -67,7 +68,10 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
         slicer = slicer.or(Some(owner));
         if colors.palette.is_empty() {
             match package.read(name, reader) {
-                Ok(filaments) => colors.palette = filaments,
+                Ok(project) => {
+                    colors.palette = project.filaments;
+                    printer = project.printer;
+                }
                 // The shape is worth opening even without its colors.
                 Err(OpenError::DamagedPiece(_)) => colors.are_unreadable = true,
                 Err(error) => return Err(error),
@@ -143,6 +147,7 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
         colors.are_unreadable = true;
         let unknown = Filament {
             name: None,
+            profile: None,
             color: xml::UNKNOWN_COLOR,
         };
         colors.palette.resize(highest, unknown);
@@ -160,6 +165,7 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
             palette: colors.palette,
             groups: assembly.groups,
             slicer,
+            printer,
         },
         notes,
     })

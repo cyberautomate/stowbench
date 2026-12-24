@@ -11,4 +11,5 @@ A 3MF saved by StowBench keeps the shape, part names, positions, painted colors 
 ## Consequences
 
 - People choose their print settings again in the slicer.
+- For Bambu Studio and OrcaSlicer, the names of the printer, the print profile and the build plate are kept, but no settings. [They don't show colors without a printer](0008-colors-need-the-name-bambu-studio.md).
 - The save window must ask which slicer the file is for, because slicers store paint in different ways.

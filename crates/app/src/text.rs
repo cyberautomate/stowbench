@@ -21,6 +21,7 @@ pub const SLICER_BAMBU: &str = "Bambu Studio or OrcaSlicer";
 pub const SLICER_PRUSA: &str = "PrusaSlicer";
 pub const SLICER_OTHER: &str = "Another program";
 pub const SAVE_LOSSES: &str = "The copy won't have:";
+pub const SAVE_PRINTER: &str = "To show the colors, the slicer will open this file with a general printer. Choose your own printer there.";
 pub const SAVE_HIDDEN: &str = "Hidden parts are saved too.";
 pub const SAVE_CHOOSE: &str = "Choose where to save…";
 pub const CANCEL: &str = "Cancel";

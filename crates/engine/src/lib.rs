@@ -12,7 +12,7 @@ mod save;
 mod stl;
 mod threemf;
 
-pub use model::{Bounds, Mesh, Model, Part, Placement, Slicer};
+pub use model::{Bounds, Mesh, Model, Part, Placement, Printer, Slicer};
 pub use open::{FileType, Note, OPENS, OpenError, Opened, open_file};
 pub use paint::{Filament, FilamentNumber, Paint};
 pub use save::{Format, Loss, SaveError, losses, save_copy};

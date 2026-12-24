@@ -186,10 +186,7 @@ fn lists_what_will_be_lost() {
     ])
     .unwrap()
     .model;
-    assert_eq!(
-        losses(&project, Format::ThreeMf(None)),
-        [Loss::Colors, Loss::SlicerData]
-    );
+    assert_eq!(losses(&project, Format::ThreeMf(None)), [Loss::SlicerData]);
     assert_eq!(
         losses(&project, Format::Stl),
         [Loss::Colors, Loss::Unit, Loss::SlicerData]

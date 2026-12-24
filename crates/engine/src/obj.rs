@@ -115,6 +115,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Model, OpenError> {
         palette: Vec::new(),
         groups: vec![None],
         slicer: None,
+        printer: None,
     })
 }
 

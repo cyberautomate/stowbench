@@ -9,6 +9,9 @@ use rustc_hash::FxHashMap;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Filament {
     pub name: Option<String>,
+    /// The full name of the profile in Bambu Studio or OrcaSlicer, which can
+    /// include the printer it is for.
+    pub profile: Option<String>,
     /// Red, green and blue.
     pub color: [u8; 3],
 }
@@ -119,6 +122,18 @@ impl Paint {
         }
     }
 
+    pub(crate) fn spot(&self, triangle: usize) -> Spot {
+        match self.divided.get(&(triangle as u32)) {
+            None => Spot::Whole(self.whole[triangle]),
+            Some(divided) => Spot::Divided(divided.clone()),
+        }
+    }
+
+    /// True if any triangle is divided.
+    pub(crate) fn has_divided(&self) -> bool {
+        !self.divided.is_empty()
+    }
+
     /// The highest filament number in use.
     pub(crate) fn highest(&self) -> Option<FilamentNumber> {
         let divided = self.divided.values().flat_map(|divided| &divided.0);
@@ -182,6 +197,75 @@ impl Spot {
     }
 }
 
+impl Spot {
+    /// Writes paint as slicers store it, or `None` if there is nothing to
+    /// write. This is the opposite of [`Spot::from_slicer`].
+    pub(crate) fn to_slicer(&self) -> Option<String> {
+        let mut numbers = Vec::new();
+        let covered = |filament: Option<FilamentNumber>, numbers: &mut Vec<u8>| {
+            let filament = filament.map_or(0, FilamentNumber::get);
+            if filament < 3 {
+                numbers.push((filament as u8) << 2);
+                return;
+            }
+            numbers.push(3 << 2);
+            let mut rest = filament - 3;
+            while rest >= 15 {
+                numbers.push(15);
+                rest -= 15;
+            }
+            numbers.push(rest as u8);
+        };
+        match self {
+            Self::Whole(None) => return None,
+            Self::Whole(filament) => covered(*filament, &mut numbers),
+            Self::Divided(Divided(steps)) => {
+                for step in steps {
+                    match *step {
+                        Step::Covered(filament) => covered(filament, &mut numbers),
+                        Step::Split { sides, first } => numbers.push(sides | first << 2),
+                    }
+                }
+            }
+        }
+        let digits = numbers.iter().rev();
+        Some(
+            digits
+                .map(|&number| char::from(b"0123456789ABCDEF"[usize::from(number)]))
+                .collect(),
+        )
+    }
+
+    /// The filament that covers the largest area.
+    pub(crate) fn main_filament(&self) -> Option<FilamentNumber> {
+        let divided = match self {
+            Self::Whole(filament) => return *filament,
+            Self::Divided(divided) => divided,
+        };
+        let mut areas: Vec<(Option<FilamentNumber>, f32)> = Vec::new();
+        // Halves are halves in any triangle, so any one will do.
+        let corners = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        divided.pieces(corners, |[a, b, c], filament| {
+            let area = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs();
+            match areas.iter_mut().find(|(known, _)| *known == filament) {
+                Some((_, total)) => *total += area,
+                None => areas.push((filament, area)),
+            }
+        });
+        let largest = areas.into_iter().max_by(|a, b| a.1.total_cmp(&b.1));
+        largest.and_then(|(filament, _)| filament)
+    }
+
+    /// The same paint on a triangle whose second and third corner trade
+    /// places.
+    pub(crate) fn turned_around(&self) -> Self {
+        match self {
+            Self::Whole(filament) => Self::Whole(*filament),
+            Self::Divided(divided) => Self::Divided(divided.turned_around()),
+        }
+    }
+}
+
 /// More than any printer has. A higher number is a sign of damage.
 pub(crate) const MOST_FILAMENTS: u16 = 1000;
 
@@ -219,8 +303,162 @@ impl Divided {
     }
 }
 
+impl Divided {
+    /// See [`Spot::turned_around`].
+    fn turned_around(&self) -> Self {
+        // How many steps each triangle takes, with everything inside it
+        let mut lengths = vec![1; self.0.len()];
+        for at in (0..self.0.len()).rev() {
+            if let Step::Split { sides, .. } = self.0[at] {
+                for _ in 0..=sides {
+                    let next = at + lengths[at];
+                    lengths[at] += lengths[next];
+                }
+            }
+        }
+
+        enum Task {
+            Add(Step),
+            /// A triangle in the old list. The numbers say which of its old
+            /// corners each new corner is.
+            Turn(usize, [u8; 3]),
+        }
+        let mut steps = Vec::with_capacity(self.0.len());
+        let mut waiting = vec![Task::Turn(0, [0, 2, 1])];
+        while let Some(task) = waiting.pop() {
+            let (at, corners) = match task {
+                Task::Add(step) => {
+                    steps.push(step);
+                    continue;
+                }
+                Task::Turn(at, corners) => (at, corners),
+            };
+            let Step::Split { sides, first } = self.0[at] else {
+                steps.push(self.0[at]);
+                continue;
+            };
+            // Where the old pieces start. The last piece is listed first.
+            let mut pieces = [0; 4];
+            let mut next = at + 1;
+            for piece in pieces[..=usize::from(sides)].iter_mut().rev() {
+                *piece = next;
+                next += lengths[next];
+            }
+            let split = |sides, corner: u8| {
+                let first = corners.iter().position(|&old| old == corner % 3);
+                Step::Split {
+                    sides,
+                    first: first.unwrap_or_default() as u8,
+                }
+            };
+            // With A, B and C as in `docs/file-formats.md`, the new triangle
+            // is A C B. Going through its pieces in the new order gives the
+            // old ones below, with their corners in another order.
+            let swapped = [2, 1, 0];
+            let mut tasks = match sides {
+                1 => vec![
+                    Task::Add(split(1, first)),
+                    Task::Turn(pieces[0], swapped),
+                    Task::Turn(pieces[1], swapped),
+                ],
+                // Splitting two sides of A C B would cut the rest along its
+                // other diagonal. Splitting one side twice gives the same
+                // pieces as before: B A C at the middle of CA, and then the
+                // half B A CA at the middle of AB.
+                2 => vec![
+                    Task::Add(split(1, first + 1)),
+                    Task::Turn(pieces[2], swapped),
+                    Task::Add(Step::Split { sides: 1, first: 2 }),
+                    Task::Turn(pieces[0], [1, 0, 2]),
+                    Task::Turn(pieces[1], swapped),
+                ],
+                _ => vec![
+                    Task::Add(split(3, first)),
+                    Task::Turn(pieces[3], swapped),
+                    Task::Turn(pieces[1], swapped),
+                    Task::Turn(pieces[2], swapped),
+                    Task::Turn(pieces[0], [0, 2, 1]),
+                ],
+            };
+            tasks.reverse();
+            waiting.append(&mut tasks);
+        }
+        Self(steps.into())
+    }
+}
+
 /// Gives the same answer whichever way round, so that pieces on both sides of
 /// an edge meet exactly.
 fn middle(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|axis| a[axis] / 2.0 + b[axis] / 2.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Makes paint with random pieces, and the text for it.
+    fn random_paint(random: &mut u32) -> Spot {
+        let mut next = |limit: u32| {
+            *random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (*random >> 16) % limit
+        };
+        let mut steps = Vec::new();
+        let mut waiting = 1;
+        while waiting > 0 {
+            waiting -= 1;
+            if steps.len() < 40 && next(2) == 0 {
+                let sides = next(3) as u8 + 1;
+                let first = next(3) as u8;
+                steps.push(Step::Split { sides, first });
+                waiting += u32::from(sides) + 1;
+            } else {
+                steps.push(Step::Covered(FilamentNumber::new(next(40) as u16)));
+            }
+        }
+        match steps[..] {
+            [Step::Covered(filament)] => Spot::Whole(filament),
+            _ => Spot::Divided(Divided(steps.into())),
+        }
+    }
+
+    #[test]
+    fn paint_is_the_same_after_writing_and_reading_it() {
+        let mut random = 1;
+        for _ in 0..500 {
+            let paint = random_paint(&mut random);
+            let text = paint.to_slicer().unwrap_or("0".to_owned());
+            assert_eq!(Spot::from_slicer(&text), Some(paint));
+        }
+    }
+
+    #[test]
+    fn paint_stays_in_place_when_a_triangle_is_turned_around() {
+        let [a, b, c] = [[0.0; 3], [64.0, 0.0, 0.0], [0.0, 64.0, 16.0]];
+        // Every piece, with its corners in one fixed order
+        let pieces = |paint: &Spot, corners: Corners| {
+            let mut all = Vec::new();
+            let mut add = |mut corners: Corners, filament| {
+                let [a, b, c] = corners;
+                let faces = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+                corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                all.push((corners.map(|p| p.map(f32::to_bits)), filament, faces > 0.0));
+            };
+            match paint {
+                Spot::Whole(filament) => add(corners, *filament),
+                Spot::Divided(divided) => divided.pieces(corners, add),
+            }
+            all.sort_unstable();
+            all
+        };
+        let mut random = 7;
+        for _ in 0..500 {
+            let paint = random_paint(&mut random);
+            let mut turned = pieces(&paint.turned_around(), [a, c, b]);
+            for piece in &mut turned {
+                piece.2 = !piece.2;
+            }
+            assert_eq!(turned, pieces(&paint, [a, b, c]));
+        }
+    }
 }

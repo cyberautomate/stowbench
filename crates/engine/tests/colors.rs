@@ -3,7 +3,9 @@
 mod common;
 
 use common::package::{model, open};
-use stowbench_engine::{Note, Opened, Part, open_file};
+use stowbench_engine::{
+    Format, Loss, Model, Note, Opened, Part, Slicer, losses, open_file, save_copy,
+};
 
 /// Two triangles that make a flat square from 0 to 8, plus attributes for each
 /// triangle.
@@ -39,8 +41,16 @@ fn filament_at(part: &Part, x: f32, y: f32) -> u16 {
         let mut look = |[a, b, c]: [[f32; 3]; 3], filament| {
             let side =
                 |a: [f32; 3], b: [f32; 3]| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
-            // Only triangles that face up count.
-            if side(a, b) > 0.0 && side(b, c) > 0.0 && side(c, a) > 0.0 {
+            // Only triangles that face up count. A mirror image turns them.
+            let up = if part.placement.is_mirrored() {
+                -1.0
+            } else {
+                1.0
+            };
+            if [side(a, b), side(b, c), side(c, a)]
+                .iter()
+                .all(|side| side * up > 0.0)
+            {
                 assert_eq!(found, None, "two pieces cover {x} {y}");
                 found = Some(filament);
             }
@@ -260,4 +270,146 @@ fn survives_random_damage() {
             }
         }
     }
+}
+
+const FOR_SLICERS: [Slicer; 2] = [Slicer::Bambu, Slicer::Prusa];
+
+fn save_and_open(model: &Model, slicer: Option<Slicer>) -> Opened {
+    let folder = common::folder();
+    let path = folder.join("copy.3mf");
+    save_copy(model, &path, Format::ThreeMf(slicer), false).unwrap();
+    let opened = open_file(&path).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    opened
+}
+
+/// A square of two parts, of which the second is a mirror image, with paint
+/// that divides triangles in every way. A third part is painted differently
+/// but has the same shape.
+fn painted() -> Model {
+    // Splits two sides, then one, then three, from different corners.
+    let paint = r#"paint_color="80480C38496""#;
+    let objects = [
+        square(r#"id="1" name="left""#, paint, r#"paint_color="0C""#),
+        square(r#"id="2" name="right""#, paint, ""),
+        r#"<object id="3" name="both"><components><component objectid="1"/>
+            <component objectid="2" transform="-1 0 0 0 1 0 0 0 1 16 0 0"/></components></object>"#
+            .to_owned(),
+        square(r#"id="4" name="alone""#, "", r#"paint_color="8""#),
+    ];
+    let build = r#"<item objectid="3"/><item objectid="4" transform="1 0 0 0 1 0 0 0 1 0 20 0"/>
+        <item objectid="4" transform="1 0 0 0 1 0 0 0 1 20 20 0"/>"#;
+    let settings = r#"<config><object id="3"><part id="1" subtype="normal_part"/>
+        <part id="2" subtype="normal_part"><metadata key="extruder" value="2"/></part></object></config>"#;
+    open(&[
+        ("3D/3dmodel.model", &model("", &objects.concat(), build)),
+        ("Metadata/project_settings.config", FILAMENTS),
+        ("Metadata/model_settings.config", settings),
+    ])
+    .unwrap()
+    .model
+}
+
+#[test]
+fn a_copy_for_a_slicer_has_the_same_colors_in_the_same_places() {
+    let original = painted();
+    assert!(original.parts[0].paint.is_some() && original.parts[1].paint.is_some());
+    for slicer in FOR_SLICERS {
+        let copy = save_and_open(&original, Some(slicer));
+        assert!(copy.notes.is_empty());
+        let colors = |model: &Model| -> Vec<_> { model.palette.iter().map(|f| f.color).collect() };
+        assert_eq!(colors(&copy.model), colors(&original));
+        // The copy can sit somewhere else on the bed.
+        let [from, to] = [&original, &copy.model].map(|model| model.bounds().unwrap().min);
+        for (part, copied) in original.parts.iter().zip(&copy.model.parts) {
+            assert_eq!(copied.name, part.name);
+            let start = part.bounds().unwrap().min;
+            for step in 0..400 {
+                let [x, y] = [step % 20, step / 20].map(|i| i as f32 * 0.4 + 0.17);
+                let x = x + start[0];
+                let y = y * 0.99 + start[1];
+                let moved = [x - from[0] + to[0], y - from[1] + to[1]];
+                let found = filament_at(copied, moved[0], moved[1]);
+                assert_eq!(found, filament_at(part, x, y), "{slicer:?} {x} {y}");
+            }
+        }
+        // Saving it again changes nothing.
+        assert_eq!(save_and_open(&copy.model, Some(slicer)).model, copy.model);
+    }
+}
+
+#[test]
+fn a_copy_for_any_program_colors_whole_triangles() {
+    let original = painted();
+    assert_eq!(losses(&original, Format::ThreeMf(None))[0], Loss::FinePaint);
+    assert_eq!(
+        losses(&original, Format::ThreeMf(Some(Slicer::Prusa)))[0],
+        Loss::FilamentNames
+    );
+    let copy = save_and_open(&original, None);
+    assert!(copy.notes.is_empty());
+    let color = |model: &Model, part: usize, x, y| {
+        let number = filament_at(&model.parts[part], x, y);
+        model.palette[usize::from(number) - 1].clone()
+    };
+    // The whole triangles look the same.
+    for (part, x, y) in [
+        (0, 2.0, 6.0),
+        (1, 14.0, 6.0),
+        (2, 6.0, 22.0),
+        (3, 22.0, 26.0),
+    ] {
+        let (before, after) = (color(&original, part, x, y), color(&copy.model, part, x, y));
+        assert_eq!(after.color, before.color);
+        if before.name.is_some() {
+            assert_eq!(after.name, before.name);
+        }
+    }
+    let paint = copy.model.parts[0].paint.as_ref().unwrap();
+    assert!(!paint.is_divided(0) && !paint.is_divided(1));
+}
+
+#[test]
+fn a_copy_for_bambu_studio_names_the_printer() {
+    // The second filament and the printer are someone's own profiles, and the
+    // third filament was made from nothing.
+    let project = r##"{"filament_colour": ["#FF0000", "#00FF00", "#0000FF"],
+        "filament_settings_id": ["Red @BBL A1", "My green", "Mine"], "filament_ids": ["GFA00", "GFA00", "P1234567"],
+        "inherits_group": ["", "", "Green @BBL A1", "", "Bambu Lab A1 0.4 nozzle"],
+        "printer_settings_id": "My A1", "print_settings_id": "0.20mm Standard @BBL A1", "curr_bed_type": "Textured PEI Plate"}"##;
+    let main = model("", &square(r#"id="1""#, r#"paint_color="0C""#, ""), ITEM);
+    let original = open(&[
+        ("3D/3dmodel.model", &main),
+        ("Metadata/project_settings.config", project),
+    ])
+    .unwrap()
+    .model;
+    let printer = original.printer.as_ref().unwrap();
+    assert_eq!(printer.name, "Bambu Lab A1 0.4 nozzle");
+    let profiles = |model: &Model| -> Vec<_> {
+        let palette = model.palette.iter();
+        palette
+            .map(|f| f.profile.clone().unwrap_or_default())
+            .collect()
+    };
+    assert_eq!(profiles(&original), ["Red @BBL A1", "Green @BBL A1", ""]);
+
+    let copy = save_and_open(&original, Some(Slicer::Bambu)).model;
+    assert_eq!(copy.printer, original.printer);
+    assert_eq!(
+        profiles(&copy),
+        ["Red @BBL A1", "Green @BBL A1", "Red @BBL A1"]
+    );
+    // It has its place on the bed already.
+    assert_eq!(copy.bounds(), original.bounds());
+
+    // Without a printer there is a usual one, and the model is in the middle.
+    let mut plain = original.clone();
+    plain.printer = None;
+    let copy = save_and_open(&plain, Some(Slicer::Bambu)).model;
+    assert_eq!(copy.printer.unwrap().name, "Bambu Lab P1S 0.4 nozzle");
+    assert_eq!(
+        copy.parts[0].bounds().unwrap().center(),
+        [128.0, 128.0, 0.0]
+    );
 }

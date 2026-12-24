@@ -105,16 +105,31 @@ A shape that is used many times is stored once, so copies hardly make the file l
 
 When you save a 3MF, StowBench writes the model for the slicer you choose: Bambu Studio or OrcaSlicer, PrusaSlicer, or general use. It lists what will be left out before it saves.
 
-Colors and filaments are not saved yet. That is [the next step](https://github.com/cyberautomate/stowbench/issues/16).
-
 | Kept | Left out |
 |---|---|
 | Shape and size | Print settings |
-| Part names and positions | Plates |
+| Part names, and positions beside each other | Plates |
 | Painted colors | Painted supports and seams |
 | Filament names and colors | Preview pictures |
+| Names of the printer and profiles, for Bambu Studio and OrcaSlicer | |
 
 Settings are left out because they describe the model as it was. After a cut or a resize, many no longer apply. The [decision record](adr/0006-saved-3mf-drops-slicer-settings.md) explains the choice.
+
+### How colors are saved
+
+| Saved for | Paint | Filaments |
+|---|---|---|
+| Bambu Studio, OrcaSlicer | `paint_color`, exactly as it was | Names and colors in `Metadata/project_settings.config` |
+| PrusaSlicer | `slic3rpe:mmu_segmentation`, exactly as it was | Colors only, in `Metadata/Slic3r_PE.config` |
+| Another program | One color for each triangle: the one that covers most of it | Names and colors in a standard `basematerials` list |
+
+**Bambu Studio and OrcaSlicer** only show the colors of a file that says Bambu Studio made it and that names a printer. The [decision record](adr/0008-colors-need-the-name-bambu-studio.md) explains what StowBench writes.
+
+**PrusaSlicer** opens the file as a project, with a general printer that can change filaments. The filament names are left out, because PrusaSlicer would look for its own profiles with those names and change their settings. If you already chose your printer, pick **Import 3D models only** when PrusaSlicer asks. The paint stays, in the colors of the filaments you have loaded.
+
+**A mirrored part** in a group for PrusaSlicer needs its paint rewritten, because joining turns its triangles around. Where paint splits two sides of a triangle, there is no way to write the same pieces with one split, so StowBench writes two splits of one side. The pieces are the same.
+
+A model with colors is moved to the middle of the bed, unless it came from the same slicer and has its place already.
 
 ## What StowBench keeps in an STL or OBJ
 
