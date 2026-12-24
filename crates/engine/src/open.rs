@@ -25,6 +25,10 @@ pub enum Note {
     HelpersLeftOut(usize),
     /// The file says it needs a feature that StowBench does not know.
     UnknownFeature,
+    /// Some color information is damaged, or of a kind StowBench can't read.
+    ColorsUnreadable,
+    /// The file has colors that blend, or more of them than filaments.
+    ColorsSimplified,
 }
 
 impl fmt::Display for Note {
@@ -45,6 +49,14 @@ impl fmt::Display for Note {
             Self::UnknownFeature => write!(
                 f,
                 "This file uses a feature that StowBench doesn't know. The model may be incomplete."
+            ),
+            Self::ColorsUnreadable => write!(
+                f,
+                "Some of the colors in this file can't be read, so parts of the model may show the wrong color."
+            ),
+            Self::ColorsSimplified => write!(
+                f,
+                "The colors in this file blend into each other. StowBench shows one color for each triangle."
             ),
         }
     }
@@ -191,9 +203,14 @@ pub fn open_file(path: &Path) -> Result<Opened, OpenError> {
                 name: name.clone(),
                 mesh: Arc::new(stl::read(&bytes)?),
                 placement: Placement::IDENTITY,
+                filament: None,
+                paint: None,
             };
             Opened {
-                model: Model { parts: vec![part] },
+                model: Model {
+                    parts: vec![part],
+                    palette: Vec::new(),
+                },
                 notes: vec![Note::NoUnit],
             }
         }

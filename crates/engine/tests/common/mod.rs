@@ -3,8 +3,10 @@
 // Each test file uses only some of these.
 #![allow(dead_code)]
 
+pub mod package;
+
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use stowbench_engine::{OpenError, Opened, open_file};
 
@@ -77,4 +79,10 @@ pub fn survives_random_damage(name: &str, originals: &[Vec<u8>], rounds: usize) 
         }
     }
     fs::remove_dir_all(folder).unwrap();
+}
+
+/// A file in `tests/files`.
+pub fn sample_path(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files");
+    folder.join(name)
 }

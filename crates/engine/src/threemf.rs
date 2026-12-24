@@ -13,13 +13,15 @@ mod xml;
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
+use std::io::BufRead;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::model::{Mesh, Model, Part, Placement};
 use crate::open::{Note, OpenError, Opened};
+use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Paint, Spot};
 use package::Package;
-use xml::{Contents, Object, Settings};
+use xml::{ColorAt, Contents, Damaged, Object, Settings};
 
 /// Repeated and nested objects let a tiny file describe an endless model, so
 /// there has to be a limit somewhere.
@@ -42,7 +44,28 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
         }
     }
 
+    let mut colors = Colors::default();
+    type Reader = fn(&mut dyn BufRead) -> Result<Vec<Filament>, Damaged>;
+    for (name, reader) in [
+        (
+            "Metadata/project_settings.config",
+            xml::read_bambu_filaments as Reader,
+        ),
+        ("Metadata/Slic3r_PE.config", xml::read_prusa_filaments),
+    ] {
+        if colors.palette.is_empty() && package.contains(name) {
+            match package.read(name, reader) {
+                Ok(filaments) => colors.palette = filaments,
+                // The shape is worth opening even without its colors.
+                Err(OpenError::DamagedPiece(_)) => colors.are_unreadable = true,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    colors.is_from_slicer = !colors.palette.is_empty();
+
     let mut assembly = Assembly {
+        colors,
         package,
         settings,
         main: main.clone(),
@@ -86,9 +109,40 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
     {
         notes.push(Note::UnknownFeature);
     }
+    let mut colors = assembly.colors;
+    // A slicer can use a filament that is missing from the list.
+    let highest = assembly
+        .parts
+        .iter()
+        .flat_map(|part| [part.filament, part.paint.as_ref().and_then(|p| p.highest())])
+        .flatten()
+        .max()
+        .map_or(0, |number| usize::from(number.get()));
+    if highest == 1 && colors.palette.is_empty() {
+        // Everything has the same filament, and nothing says what it is.
+        for part in &mut assembly.parts {
+            part.filament = None;
+            part.paint = None;
+        }
+    } else if highest > colors.palette.len() {
+        colors.are_unreadable = true;
+        let unknown = Filament {
+            name: None,
+            color: xml::UNKNOWN_COLOR,
+        };
+        colors.palette.resize(highest, unknown);
+    }
+    let files = assembly.files.values();
+    if colors.are_unreadable || files.into_iter().any(|file| file.has_unreadable_colors) {
+        notes.push(Note::ColorsUnreadable);
+    }
+    if colors.are_simplified {
+        notes.push(Note::ColorsSimplified);
+    }
     Ok(Opened {
         model: Model {
             parts: assembly.parts,
+            palette: colors.palette,
         },
         notes,
     })
@@ -99,12 +153,74 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
 struct Shape {
     name: Option<String>,
     mesh: Arc<Mesh>,
+    filament: Option<FilamentNumber>,
+    paint: Option<Arc<Paint>>,
+}
+
+/// The palette, while it is being put together.
+#[derive(Default)]
+struct Colors {
+    palette: Vec<Filament>,
+    /// True if a slicer listed the filaments. Colors from elsewhere are then
+    /// not used, because slicers ignore them too.
+    is_from_slicer: bool,
+    known: HashMap<ColorKey, FilamentNumber>,
+    are_unreadable: bool,
+    are_simplified: bool,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum ColorKey {
+    /// An entry in a list of materials, by file, list and position.
+    Material(String, u32, usize),
+    /// Lists of plain colors can repeat the same one many times.
+    Plain([u8; 3]),
+}
+
+impl Colors {
+    /// Finds a color in the palette, or adds it.
+    fn number(&mut self, file: &str, contents: &Contents, at: ColorAt) -> Option<FilamentNumber> {
+        self.are_simplified |= at.is_blend;
+        let entry = contents
+            .color_lists
+            .get(&at.list)
+            .and_then(|list| Some((list.is_materials, list.entries.get(at.index)?)));
+        let Some((is_material, filament)) = entry else {
+            // A picture, a mixture, or a list that is not there
+            self.are_unreadable = true;
+            return None;
+        };
+        let key = if is_material {
+            ColorKey::Material(file.to_owned(), at.list, at.index)
+        } else {
+            ColorKey::Plain(filament.color)
+        };
+        if let Some(&number) = self.known.get(&key) {
+            return Some(number);
+        }
+        let number = if self.palette.len() < MOST_FILAMENTS.into() {
+            self.palette.push(filament.clone());
+            self.palette.len()
+        } else {
+            self.are_simplified = true;
+            let distance = |other: &Filament| -> u32 {
+                let pairs = other.color.iter().zip(filament.color);
+                pairs.map(|(a, b)| u32::from(a.abs_diff(b)).pow(2)).sum()
+            };
+            let nearest = (0..self.palette.len()).min_by_key(|&i| distance(&self.palette[i]))?;
+            nearest + 1
+        };
+        let number = FilamentNumber::new(number as u16)?;
+        self.known.insert(key, number);
+        Some(number)
+    }
 }
 
 /// An object in one of the files in the archive.
 type Address = (String, u32);
 
 struct Assembly {
+    colors: Colors,
     package: Package,
     settings: Settings,
     main: String,
@@ -165,12 +281,19 @@ impl Assembly {
         }
 
         if !object.triangles.is_empty() {
+            let object_filament = self
+                .settings
+                .objects
+                .get(&top)
+                .and_then(|settings| settings.filament);
+            // Slicers use the first filament for anything that has none.
+            let first = self.colors.is_from_slicer.then_some(FilamentNumber::MIN);
             let object_name = self
                 .settings
                 .objects
                 .get(&top)
                 .and_then(|settings| settings.name.clone());
-            for shape in self.shapes(file, id, object)? {
+            for shape in self.shapes(file, id, &contents, object)? {
                 let name = shape
                     .name
                     .or_else(|| described.as_ref().and_then(|piece| piece.name.clone()))
@@ -180,6 +303,13 @@ impl Assembly {
                     name: name.unwrap_or_default(),
                     mesh: shape.mesh,
                     placement,
+                    filament: described
+                        .as_ref()
+                        .and_then(|piece| piece.filament)
+                        .or(shape.filament)
+                        .or(object_filament)
+                        .or(first),
+                    paint: shape.paint,
                 });
             }
         }
@@ -191,7 +321,13 @@ impl Assembly {
         Ok(())
     }
 
-    fn shapes(&mut self, file: &str, id: u32, object: &Object) -> Result<Vec<Shape>, OpenError> {
+    fn shapes(
+        &mut self,
+        file: &str,
+        id: u32,
+        contents: &Contents,
+        object: &Object,
+    ) -> Result<Vec<Shape>, OpenError> {
         let address = (file.to_owned(), id);
         if let Some(shapes) = self.shapes.get(&address) {
             return Ok(shapes.clone());
@@ -205,6 +341,12 @@ impl Assembly {
                 .iter()
                 .map(|triangle| triangle.map(|index| object.points[index as usize]));
             Mesh::from_file(corners).map(Arc::new)
+        };
+
+        let (color, paint) = self.paint(file, contents, object);
+        let paint_on = |range: std::ops::Range<usize>| {
+            let paint = paint.as_ref()?.part_of(range);
+            (!paint.is_bare()).then(|| Arc::new(paint))
         };
 
         // PrusaSlicer joins the pieces of an object into one mesh, and
@@ -233,15 +375,49 @@ impl Assembly {
                         _ => range.piece.name.clone(),
                     },
                     mesh: mesh(&object.triangles[range.first..=range.last]).map_err(damaged)?,
+                    filament: range.piece.filament.or(color),
+                    paint: paint_on(range.first..range.last + 1),
                 });
             }
         } else {
             shapes.push(Shape {
                 name: settings.and_then(|settings| settings.name.clone()),
                 mesh: mesh(&object.triangles).map_err(damaged)?,
+                filament: color,
+                paint: paint_on(0..object.triangles.len()),
             });
         }
         self.shapes.insert(address, shapes.clone());
         Ok(shapes)
+    }
+    /// The color of a whole object, and the paint on it.
+    fn paint(
+        &mut self,
+        file: &str,
+        contents: &Contents,
+        object: &Object,
+    ) -> (Option<FilamentNumber>, Option<Paint>) {
+        let uses_plain_colors = !self.colors.is_from_slicer && object.paint.is_empty();
+        let colors = if uses_plain_colors {
+            &object.colors[..]
+        } else {
+            &[]
+        };
+        let color = object
+            .color
+            .filter(|_| uses_plain_colors)
+            .and_then(|at| self.colors.number(file, contents, at));
+        if object.paint.is_empty() && colors.is_empty() {
+            return (color, None);
+        }
+        let mut paint = Paint::bare(object.triangles.len());
+        for (triangle, spot) in &object.paint {
+            paint.set(*triangle, spot.clone());
+        }
+        for &(triangle, at) in colors {
+            let number = self.colors.number(file, contents, at);
+            paint.set(triangle, Spot::Whole(number));
+        }
+        (color, Some(paint))
     }
 }

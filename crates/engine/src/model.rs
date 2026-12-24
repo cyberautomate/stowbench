@@ -4,11 +4,14 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 
 use crate::open::OpenError;
+use crate::paint::{Filament, FilamentNumber, Paint};
 
 /// Everything in the file that is open. All lengths are in millimetres.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     pub parts: Vec<Part>,
+    /// The filaments the model is printed with. Empty if the file has no colors.
+    pub palette: Vec<Filament>,
 }
 
 /// One named object in a [`Model`].
@@ -18,6 +21,10 @@ pub struct Part {
     /// Shared, because a file can repeat one shape in many places.
     pub mesh: Arc<Mesh>,
     pub placement: Placement,
+    /// The filament of every spot that is not painted.
+    pub filament: Option<FilamentNumber>,
+    /// `None` if nothing is painted.
+    pub paint: Option<Arc<Paint>>,
 }
 
 /// Where a [`Part`] sits in the model, and how it is turned and scaled.

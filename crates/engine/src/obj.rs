@@ -97,13 +97,18 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Model, OpenError> {
                 .iter()
                 .map(|triangle| triangle.map(|index| corners[index as usize]));
             Ok(Part {
+                filament: None,
+                paint: None,
                 mesh: Arc::new(Mesh::from_file(triangles)?),
                 name: shape.name,
                 placement: Placement::IDENTITY,
             })
         })
         .collect::<Result<_, OpenError>>()?;
-    Ok(Model { parts })
+    Ok(Model {
+        parts,
+        palette: Vec::new(),
+    })
 }
 
 /// The lines of a file with their numbers. A line that ends in a backslash

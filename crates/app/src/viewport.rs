@@ -1,6 +1,6 @@
 //! Draws the open model with the graphics card.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
@@ -8,55 +8,78 @@ use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu::{self, util::DeviceExt};
 use glam::{Mat4, Vec3, Vec4};
-use stowbench_engine::{Bounds, Mesh, Model};
+use stowbench_engine::{Bounds, FilamentNumber, Mesh, Model, Paint};
 
 /// Bits of depth. The window and the drawing setup must agree on this.
 pub const DEPTH_BITS: u8 = 32;
 /// Smooths jagged edges by taking this many samples for each dot on screen.
 pub const SAMPLES: u16 = 4;
 
-const FRONT: [f32; 4] = [0.36, 0.62, 0.90, 1.0];
-const BACK: [f32; 4] = [0.85, 0.38, 0.30, 1.0];
+/// The color of a model that has no colors of its own.
+const PLAIN: [f32; 4] = [0.36, 0.62, 0.90, 1.0];
 
 /// A model in the form the graphics card needs, centered on zero.
 pub struct ViewModel {
     /// Each mesh once, however many parts use it.
     meshes: Vec<ViewMesh>,
     parts: Vec<ViewPart>,
+    /// The plain color, and then every filament in order.
+    colors: Vec<[f32; 4]>,
 }
 
 struct ViewMesh {
     /// Centered on zero. Far from it, small numbers lose detail and the
     /// picture shakes.
     points: Vec<[f32; 3]>,
-    source: Arc<Mesh>,
+    triangles: ViewTriangles,
+}
+
+enum ViewTriangles {
+    /// Nothing is painted, so the engine's own list will do.
+    Unpainted(Arc<Mesh>),
+    /// Grouped by the filament on them. `None` means the part's own.
+    Painted(Vec<(Option<FilamentNumber>, Vec<[u32; 3]>)>),
 }
 
 struct ViewPart {
     mesh: usize,
     to_model: Mat4,
     is_mirrored: bool,
+    filament: Option<FilamentNumber>,
+}
+
+/// The place of a filament in [`ViewModel::colors`].
+fn color_index(filament: Option<FilamentNumber>) -> usize {
+    filament.map_or(0, |number| number.get().into())
 }
 
 impl ViewModel {
     pub fn new(model: &Model, bounds: Bounds) -> Self {
         let model_center = bounds.center().map(f64::from);
         let mut meshes: Vec<ViewMesh> = Vec::new();
-        let mut known: HashMap<*const Mesh, (usize, [f32; 3])> = HashMap::new();
+        let mut known: HashMap<_, (usize, [f32; 3])> = HashMap::new();
         let mut parts = Vec::with_capacity(model.parts.len());
         for part in &model.parts {
-            let (mesh, center) = *known.entry(Arc::as_ptr(&part.mesh)).or_insert_with(|| {
+            let shape = (
+                Arc::as_ptr(&part.mesh),
+                part.paint.as_ref().map(Arc::as_ptr),
+            );
+            let (mesh, center) = *known.entry(shape).or_insert_with(|| {
                 let center = part
                     .mesh
                     .bounds()
                     .map_or([0.0; 3], |bounds| bounds.center());
                 let points = part.mesh.points().iter();
-                meshes.push(ViewMesh {
+                let mut mesh = ViewMesh {
                     points: points
                         .map(|p| [p[0] - center[0], p[1] - center[1], p[2] - center[2]])
                         .collect(),
-                    source: Arc::clone(&part.mesh),
-                });
+                    triangles: ViewTriangles::Unpainted(Arc::clone(&part.mesh)),
+                };
+                if let Some(paint) = &part.paint {
+                    mesh.group_by_filament(&part.mesh, paint);
+                }
+                meshes.push(mesh);
                 (meshes.len() - 1, center)
             });
             let rows = part.placement.0;
@@ -76,9 +99,42 @@ impl ViewModel {
                     Vec4::new(place(0), place(1), place(2), 1.0),
                 ),
                 is_mirrored: part.placement.is_mirrored(),
+                filament: part.filament,
             });
         }
-        Self { meshes, parts }
+        let filaments = model.palette.iter().map(|filament| {
+            let [red, green, blue] = filament.color.map(|value| f32::from(value) / 255.0);
+            [red, green, blue, 1.0]
+        });
+        Self {
+            meshes,
+            parts,
+            colors: std::iter::once(PLAIN).chain(filaments).collect(),
+        }
+    }
+}
+
+impl ViewMesh {
+    /// Puts triangles with the same filament together, so that each group can
+    /// be drawn in one go. Pieces of divided triangles get points of their own.
+    fn group_by_filament(&mut self, mesh: &Mesh, paint: &Paint) {
+        let mut groups: BTreeMap<Option<FilamentNumber>, Vec<[u32; 3]>> = BTreeMap::new();
+        for (index, (&triangle, &filament)) in
+            mesh.triangles().iter().zip(paint.whole()).enumerate()
+        {
+            if !paint.is_divided(index) {
+                groups.entry(filament).or_default().push(triangle);
+                continue;
+            }
+            let corners = triangle.map(|point| self.points[point as usize]);
+            paint.pieces(index, corners, |corners, filament| {
+                let first = self.points.len() as u32;
+                self.points.extend(corners);
+                let piece = [first, first + 1, first + 2];
+                groups.entry(filament).or_default().push(piece);
+            });
+        }
+        self.triangles = ViewTriangles::Painted(groups.into_iter().collect());
     }
 }
 
@@ -87,31 +143,42 @@ impl ViewModel {
 struct PartUniform {
     to_camera: Mat4,
     to_screen: Mat4,
-    front: [f32; 4],
-    back: [f32; 4],
+    /// 1 if the part is a mirror image, or 0.
+    is_mirrored: u32,
+    unused: [u32; 3],
 }
 
 /// What stays on the graphics card between frames.
 struct Renderer {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
-    /// The distance between one part's uniform and the next.
-    stride: usize,
+    /// Every uniform must start at a multiple of this.
+    alignment: usize,
     uploaded: Option<Uploaded>,
 }
 
 struct Uploaded {
     source: Arc<ViewModel>,
     meshes: Vec<UploadedMesh>,
-    /// One uniform for each part, in order.
-    uniforms: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
+    /// One for each part, in order.
+    parts: Uniforms<PartUniform>,
+    /// One for each color, in order.
+    colors: Uniforms<[f32; 4]>,
 }
 
 struct UploadedMesh {
     points: wgpu::Buffer,
-    /// Very large meshes need more than one buffer.
-    triangles: Vec<(wgpu::Buffer, u32)>,
+    /// Grouped by filament. Very large groups need more than one buffer.
+    triangles: Vec<(Option<FilamentNumber>, wgpu::Buffer, u32)>,
+}
+
+/// Many small values of one kind in one buffer.
+struct Uniforms<T> {
+    buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    /// The distance from the start of one value to the next.
+    stride: usize,
+    kind: std::marker::PhantomData<T>,
 }
 
 /// Sets up drawing. Call once, when the window is created.
@@ -126,14 +193,14 @@ pub fn install(state: &egui_wgpu::RenderState) {
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: true,
-                min_binding_size: NonZeroU64::new(size_of::<PartUniform>() as u64),
+                min_binding_size: None,
             },
             count: None,
         }],
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("model"),
-        bind_group_layouts: &[Some(&layout)],
+        bind_group_layouts: &[Some(&layout), Some(&layout)],
         immediate_size: 0,
     });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -173,11 +240,10 @@ pub fn install(state: &egui_wgpu::RenderState) {
         cache: None,
     });
     let alignment = device.limits().min_uniform_buffer_offset_alignment as usize;
-    let stride = size_of::<PartUniform>().next_multiple_of(alignment);
     state.renderer.write().callback_resources.insert(Renderer {
         pipeline,
         layout,
-        stride,
+        alignment,
         uploaded: None,
     });
 }
@@ -231,33 +297,19 @@ impl CallbackTrait for Picture {
             renderer.uploaded = Some(Uploaded::new(
                 device,
                 &renderer.layout,
-                renderer.stride,
+                renderer.alignment,
                 &self.model,
+                queue,
             ));
         }
         if let Some(uploaded) = &renderer.uploaded {
-            let mut bytes = vec![0; renderer.stride * self.model.parts.len()];
-            for (part, place) in self
-                .model
-                .parts
-                .iter()
-                .zip(bytes.chunks_exact_mut(renderer.stride))
-            {
-                // A mirror image turns every triangle inside out.
-                let (front, back) = if part.is_mirrored {
-                    (BACK, FRONT)
-                } else {
-                    (FRONT, BACK)
-                };
-                let uniform = PartUniform {
-                    to_camera: self.to_camera * part.to_model,
-                    to_screen: self.to_screen,
-                    front,
-                    back,
-                };
-                place[..size_of::<PartUniform>()].copy_from_slice(bytemuck::bytes_of(&uniform));
-            }
-            queue.write_buffer(&uploaded.uniforms, 0, &bytes);
+            let parts = self.model.parts.iter().map(|part| PartUniform {
+                to_camera: self.to_camera * part.to_model,
+                to_screen: self.to_screen,
+                is_mirrored: part.is_mirrored.into(),
+                unused: [0; 3],
+            });
+            uploaded.parts.write(queue, parts);
         }
         Vec::new()
     }
@@ -279,11 +331,12 @@ impl CallbackTrait for Picture {
             if self.visible.get(index) != Some(&true) {
                 continue;
             }
-            let offset = (index * renderer.stride) as u32;
-            pass.set_bind_group(0, &uploaded.bind_group, &[offset]);
+            uploaded.parts.select(pass, 0, index);
             let mesh = &uploaded.meshes[part.mesh];
             pass.set_vertex_buffer(0, mesh.points.slice(..));
-            for (triangles, corners) in &mesh.triangles {
+            for (filament, triangles, corners) in &mesh.triangles {
+                let color = color_index(filament.or(part.filament));
+                uploaded.colors.select(pass, 1, color);
                 pass.set_index_buffer(triangles.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..*corners, 0, 0..1);
             }
@@ -291,31 +344,64 @@ impl CallbackTrait for Picture {
     }
 }
 
-impl Uploaded {
+impl<T: bytemuck::Pod> Uniforms<T> {
     fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        stride: usize,
-        model: &Arc<ViewModel>,
+        alignment: usize,
+        count: usize,
     ) -> Self {
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("parts"),
-            size: (stride * model.parts.len()) as u64,
+        let stride = size_of::<T>().next_multiple_of(alignment);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("uniforms"),
+            size: (stride * count) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("part"),
+            label: Some("uniforms"),
             layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &uniforms,
+                    buffer: &buffer,
                     offset: 0,
-                    size: NonZeroU64::new(size_of::<PartUniform>() as u64),
+                    size: NonZeroU64::new(size_of::<T>() as u64),
                 }),
             }],
         });
+        Self {
+            buffer,
+            bind_group,
+            stride,
+            kind: std::marker::PhantomData,
+        }
+    }
+
+    fn write(&self, queue: &wgpu::Queue, values: impl ExactSizeIterator<Item = T>) {
+        let mut bytes = vec![0; self.stride * values.len()];
+        for (value, place) in values.zip(bytes.chunks_exact_mut(self.stride)) {
+            place[..size_of::<T>()].copy_from_slice(bytemuck::bytes_of(&value));
+        }
+        queue.write_buffer(&self.buffer, 0, &bytes);
+    }
+
+    /// Makes the shader use one of the values.
+    fn select(&self, pass: &mut wgpu::RenderPass<'static>, group: u32, index: usize) {
+        pass.set_bind_group(group, &self.bind_group, &[(index * self.stride) as u32]);
+    }
+}
+
+impl Uploaded {
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        alignment: usize,
+        model: &Arc<ViewModel>,
+        queue: &wgpu::Queue,
+    ) -> Self {
+        let colors = Uniforms::new(device, layout, alignment, model.colors.len());
+        colors.write(queue, model.colors.iter().copied());
         Self {
             source: Arc::clone(model),
             meshes: model
@@ -323,8 +409,8 @@ impl Uploaded {
                 .iter()
                 .map(|mesh| UploadedMesh::new(device, mesh))
                 .collect(),
-            uniforms,
-            bind_group,
+            parts: Uniforms::new(device, layout, alignment, model.parts.len()),
+            colors,
         }
     }
 }
@@ -338,6 +424,13 @@ impl UploadedMesh {
                 usage,
             })
         };
+        let groups: Vec<(_, &[[u32; 3]])> = match &mesh.triangles {
+            ViewTriangles::Unpainted(source) => vec![(None, source.triangles())],
+            ViewTriangles::Painted(groups) => groups
+                .iter()
+                .map(|(filament, triangles)| (*filament, triangles.as_slice()))
+                .collect(),
+        };
         let largest = device.limits().max_buffer_size as usize / size_of::<[u32; 3]>();
         Self {
             points: buffer(
@@ -345,17 +438,14 @@ impl UploadedMesh {
                 bytemuck::cast_slice(&mesh.points),
                 wgpu::BufferUsages::VERTEX,
             ),
-            triangles: mesh
-                .source
-                .triangles()
-                .chunks(largest)
-                .map(|chunk| {
-                    let corners = (chunk.len() * 3) as u32;
-                    let bytes = bytemuck::cast_slice(chunk);
-                    (
-                        buffer("triangles", bytes, wgpu::BufferUsages::INDEX),
-                        corners,
-                    )
+            triangles: groups
+                .into_iter()
+                .flat_map(|(filament, triangles)| {
+                    triangles.chunks(largest).map(move |chunk| {
+                        let bytes = bytemuck::cast_slice(chunk);
+                        let triangles = buffer("triangles", bytes, wgpu::BufferUsages::INDEX);
+                        (filament, triangles, (chunk.len() * 3) as u32)
+                    })
                 })
                 .collect(),
         }
