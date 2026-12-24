@@ -1,6 +1,6 @@
 # How the tools work
 
-This page explains what each tool does and what happens inside it. The tools are planned, not built. Each section links to its ticket, which has the full list of what "finished" means.
+This page explains what each tool does and what happens inside it. So far, only opening and viewing STL files is built. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
 
 Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
 
@@ -38,6 +38,19 @@ The tools are listed on the left, the model is in the middle, and the options fo
 5. It runs the mesh check in the background.
 
 **Large models:** the target is 2 million triangles, about a 100 MB STL file, on an ordinary laptop with built-in graphics and 8 GB of memory. A model that size should open in under 5 seconds and turn smoothly. Larger models still open, with a warning. *([Why this target](https://github.com/cyberautomate/stowbench/issues/9))*
+
+**If a file can't be opened:** the app says what is wrong and what to try next, such as downloading the file again. Whatever was open before stays open.
+
+**In the 3D view:**
+
+| To | Mouse | Keyboard |
+|---|---|---|
+| Turn | Drag | Arrow keys |
+| Move | Drag with the right button, or hold Shift and drag | Shift and arrow keys |
+| Zoom | Wheel | + and - |
+| See the whole model again | **Fit to window** | Home |
+
+Click the view, or reach it with Tab, before using the keyboard. The outside of a model is blue. If you see red, you are looking at the inside through a hole, or at a face that points the wrong way.
 
 ## Save a copy
 

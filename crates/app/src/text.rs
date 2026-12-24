@@ -1,0 +1,84 @@
+//! Every word the app shows, apart from errors that come from the engine.
+//!
+//! Keeping them together makes them easy to review, and to translate later.
+
+pub const APP_NAME: &str = "StowBench";
+
+pub const TOOLS: &str = "Tools";
+pub const TOOL_VIEW: &str = "View";
+
+pub const OPEN_BUTTON: &str = "Open file…";
+pub const OPEN_HINT: &str = "Ctrl+O";
+pub const FILE_TYPES: &str = "3D models (STL)";
+pub const EMPTY_TITLE: &str = "Drop an STL file here";
+pub const EMPTY_BODY: &str = "or choose one from your computer";
+pub const DROP_NOW: &str = "Drop the file to open it";
+
+pub const MODEL: &str = "Model";
+pub const NO_MODEL: &str = "Nothing is open yet.";
+pub const FILE: &str = "File";
+pub const WIDTH: &str = "Width (X)";
+pub const DEPTH: &str = "Depth (Y)";
+pub const HEIGHT: &str = "Height (Z)";
+pub const TRIANGLES: &str = "Triangles";
+pub const UNIT_NOTE: &str = "STL files don't record a unit, so sizes are read as millimetres.";
+
+pub const VIEW: &str = "View";
+pub const FIT_BUTTON: &str = "Fit to window";
+pub const FIT_HINT: &str = "Home";
+pub const CONTROLS: [(&str, &str); 4] = [
+    ("Turn", "Drag, or arrow keys"),
+    ("Move", "Right-drag, or Shift+arrows"),
+    ("Zoom", "Mouse wheel, or + and −"),
+    ("Reset", "Home"),
+];
+pub const VIEW_LABEL: &str = "3D view of the model";
+
+pub const DISMISS: &str = "Close";
+pub const ERROR_UNEXPECTED: &str =
+    "Something went wrong inside StowBench while opening this file. The file has not been changed.";
+pub const ERROR_START: &str =
+    "StowBench could not start its 3D view. Updating your graphics driver may help.";
+
+pub fn opening(file: &str) -> String {
+    format!("Opening {file}…")
+}
+
+pub fn could_not_open(file: &str) -> String {
+    format!("Could not open {file}")
+}
+
+pub fn window_title(file: &str) -> String {
+    format!("{file} - {APP_NAME}")
+}
+
+pub fn millimetres(value: f32) -> String {
+    format!("{value:.2} mm")
+}
+
+/// Writes 1234567 as 1,234,567.
+pub fn count(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count;
+
+    #[test]
+    fn counts_are_grouped_in_thousands() {
+        let shown = [0, 12, 999, 1000, 123_456, 2_000_000].map(count);
+        assert_eq!(
+            shown,
+            ["0", "12", "999", "1,000", "123,456", "2,000,000"].map(String::from)
+        );
+    }
+}

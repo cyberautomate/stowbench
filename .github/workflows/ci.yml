@@ -1,0 +1,55 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: windows-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Check for mistakes
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Run the tests
+        # The same settings as the app, so libraries are only built once.
+        run: cargo test --locked --release
+      - name: Build the app
+        run: cargo build --locked --release
+      - name: Start the app and open a model
+        shell: pwsh
+        run: ./scripts/smoke-test.ps1
+      - name: Keep the app
+        uses: actions/upload-artifact@v7
+        with:
+          name: stowbench-windows
+          path: |
+            target/release/stowbench.exe
+            samples/knot.stl
+            LICENSE
+          if-no-files-found: error
+      - name: Keep the picture
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-test-picture
+          path: smoke-test.png
+          if-no-files-found: ignore
