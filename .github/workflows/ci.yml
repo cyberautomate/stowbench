@@ -30,7 +30,8 @@ jobs:
       - name: Check for mistakes
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Run the tests
-        run: cargo test --locked
+        # The same settings as the app, so libraries are only built once.
+        run: cargo test --locked --release
       - name: Build the app
         run: cargo build --locked --release
       - name: Start the app and open a model

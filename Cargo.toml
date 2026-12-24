@@ -9,12 +9,9 @@ license = "GPL-3.0-only"
 repository = "https://github.com/cyberautomate/stowbench"
 publish = false
 
-# Models are large, so tests and debug builds are too slow without this.
-[profile.dev.package."*"]
+# Models are large, so the engine is too slow without this.
+[profile.dev.package.stowbench-engine]
 opt-level = 2
-
-[profile.dev]
-opt-level = 1
 
 [profile.release]
 lto = "thin"
