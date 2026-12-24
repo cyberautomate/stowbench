@@ -7,8 +7,10 @@
 mod model;
 mod obj;
 mod open;
+mod paint;
 mod stl;
 mod threemf;
 
 pub use model::{Bounds, Mesh, Model, Part, Placement};
 pub use open::{Note, OPENS, OpenError, Opened, open_file};
+pub use paint::{Filament, FilamentNumber, Paint};

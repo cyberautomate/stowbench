@@ -98,6 +98,10 @@ impl StowBench {
             ui.add_space(4.0);
             ui.label(RichText::new(note).small());
         }
+        if !model.palette.is_empty() {
+            ui.add_space(16.0);
+            filament_list(ui, model);
+        }
         if model.part_names.len() > 1 {
             ui.add_space(16.0);
             part_list(ui, model);
@@ -313,6 +317,44 @@ fn pairs(ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]) {
     });
 }
 
+/// Every filament in the palette, with its color and number.
+fn filament_list(ui: &mut egui::Ui, model: &OpenModel) {
+    ui.heading(text::FILAMENTS);
+    long_list(ui, "filaments", model.palette.len(), |ui, index| {
+        let filament = &model.palette[index];
+        ui.horizontal(|ui| {
+            let size = egui::Vec2::splat(ui.spacing().icon_width);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let [red, green, blue] = filament.color;
+            ui.painter().rect(
+                rect,
+                2.0,
+                egui::Color32::from_rgb(red, green, blue),
+                ui.visuals().widgets.noninteractive.fg_stroke,
+                egui::StrokeKind::Inside,
+            );
+            let name = text::filament(index + 1, filament.name.as_deref());
+            ui.label(&name).on_hover_text(&name);
+        });
+    });
+}
+
+/// A list that scrolls when it is long. Only the rows that can be seen are
+/// drawn, so it stays fast.
+fn long_list(ui: &mut egui::Ui, id: &str, count: usize, mut row: impl FnMut(&mut egui::Ui, usize)) {
+    let height = ui.spacing().interact_size.y;
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(height * 9.0)
+        .auto_shrink([false, true])
+        .show_rows(ui, height, count, |ui, rows| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            for index in rows {
+                row(ui, index);
+            }
+        });
+}
+
 /// Every part, with a box to show or hide it.
 fn part_list(ui: &mut egui::Ui, model: &mut OpenModel) {
     ui.horizontal(|ui| {
@@ -327,20 +369,11 @@ fn part_list(ui: &mut egui::Ui, model: &mut OpenModel) {
             model.visible.fill(false);
         }
     });
-    let row = ui.spacing().interact_size.y;
-    // Only the rows that can be seen are drawn, so long lists stay fast.
-    egui::ScrollArea::vertical()
-        .id_salt("parts")
-        .max_height(row * 9.0)
-        .auto_shrink([false, true])
-        .show_rows(ui, row, model.part_names.len(), |ui, rows| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-            for index in rows {
-                let name = &model.part_names[index];
-                ui.checkbox(&mut model.visible[index], name)
-                    .on_hover_text(name);
-            }
-        });
+    long_list(ui, "parts", model.part_names.len(), |ui, index| {
+        let name = &model.part_names[index];
+        ui.checkbox(&mut model.visible[index], name)
+            .on_hover_text(name);
+    });
 }
 
 /// A box over the top of the 3D view.

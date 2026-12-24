@@ -1,11 +1,14 @@
 struct View {
     to_camera: mat4x4<f32>,
     to_screen: mat4x4<f32>,
-    front: vec4<f32>,
-    back: vec4<f32>,
+    // 1 if the part is a mirror image, which turns every triangle inside out
+    is_mirrored: u32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
+@group(1) @binding(0) var<uniform> outside: vec4<f32>;
+
+const INSIDE = vec3(0.85, 0.38, 0.30);
 
 struct Point {
     @builtin(position) screen: vec4<f32>,
@@ -31,6 +34,11 @@ fn fragment(point: Point, @builtin(front_facing) is_front: bool) -> @location(0)
     let side_light = max(dot(normal, normalize(vec3(0.9, 0.1, 0.4))), 0.0);
     let brightness = 0.28 + 0.62 * main_light + 0.18 * side_light;
     // The inside of a model shows only through a hole or a flipped face.
-    let color = select(view.back.rgb, view.front.rgb, is_front);
+    let is_outside = is_front != (view.is_mirrored == 1u);
+    var color = select(INSIDE, outside.rgb, is_outside);
+    // Light does not show on black, so very dark colors are made a little
+    // lighter. Otherwise a black model would be a hole in the picture.
+    let darkness = 1.0 - max(color.r, max(color.g, color.b));
+    color += 0.2 * pow(darkness, 4.0);
     return vec4(color * brightness, 1.0);
 }

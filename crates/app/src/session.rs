@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
-use stowbench_engine::{Bounds, open_file};
+use stowbench_engine::{Bounds, Filament, open_file};
 
 use crate::text;
 use crate::viewport::ViewModel;
@@ -15,6 +15,7 @@ pub struct OpenModel {
     pub file_name: String,
     pub triangle_count: usize,
     pub bounds: Bounds,
+    pub palette: Vec<Filament>,
     pub part_names: Vec<String>,
     /// Whether each part is shown in the 3D view.
     pub visible: Vec<bool>,
@@ -138,6 +139,7 @@ fn prepare(path: &Path, file_name: String) -> Result<OpenModel, String> {
         triangle_count: model.triangle_count(),
         bounds,
         view: Arc::new(ViewModel::new(&model, bounds)),
+        palette: model.palette,
         visible: vec![true; model.parts.len()],
         part_names: model.parts.into_iter().map(|part| part.name).collect(),
         notes: opened.notes.iter().map(ToString::to_string).collect(),

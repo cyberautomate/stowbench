@@ -3,29 +3,11 @@
 mod common;
 
 use std::io::{Cursor, Write};
-use std::path::Path;
 use std::sync::Arc;
 
+use common::package::{archive, borrowed, model, open};
 use stowbench_engine::{Bounds, Note, OpenError, Opened, open_file};
 use zip::write::SimpleFileOptions;
-
-const CORE: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
-const PRODUCTION: &str = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06";
-
-fn archive(files: &[(&str, &str)]) -> Vec<u8> {
-    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, text) in files {
-        archive
-            .start_file(*name, SimpleFileOptions::default())
-            .unwrap();
-        archive.write_all(text.as_bytes()).unwrap();
-    }
-    archive.finish().unwrap().into_inner()
-}
-
-fn open(files: &[(&str, &str)]) -> Result<Opened, OpenError> {
-    common::open_as("thing.3mf", archive(files))
-}
 
 /// A cube with one corner at zero.
 fn cube(size: f32) -> String {
@@ -43,15 +25,6 @@ fn cube(size: f32) -> String {
         );
     }
     text + "</triangles></mesh>"
-}
-
-fn model(attributes: &str, objects: &str, build: &str) -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<model unit="millimeter" xmlns="{CORE}" xmlns:p="{PRODUCTION}" {attributes}>
-<metadata name="Title">a &amp; b</metadata>
-<resources>{objects}</resources><build>{build}</build></model>"#
-    )
 }
 
 /// A model with one cube, and its main file.
@@ -82,8 +55,7 @@ fn assert_close(found: [f32; 3], expected: [f32; 3]) {
 }
 
 fn sample(name: &str) -> Opened {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files");
-    open_file(&folder.join(name)).unwrap()
+    open_file(&common::sample_path(name)).unwrap()
 }
 
 #[test]
@@ -151,13 +123,6 @@ fn bambu_layout() -> Vec<(&'static str, String)> {
         ("3D/Objects/object_1.model", shapes),
         ("Metadata/model_settings.config", settings.to_owned()),
     ]
-}
-
-fn borrowed<'a>(files: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
-    files
-        .iter()
-        .map(|(name, text)| (*name, text.as_str()))
-        .collect()
 }
 
 #[test]

@@ -47,6 +47,32 @@ There is a standard way to color a 3MF, but slicers mostly store painted color i
 
 The value is not a color. It says which filament to use. It can also divide one triangle into smaller ones with different filaments, which is how slicers draw a smooth line across a large flat triangle.
 
+### How to read the paint value
+
+All three slicers use the same code. The value is a list of numbers from 0 to 15, written as hexadecimal digits. The **last digit comes first**. Each number describes one triangle:
+
+- **Lowest two bits:** how many sides are split in half. If this is 0, the triangle is not divided.
+- **Highest two bits, if it is not divided:** the filament. 0 means not painted, and 1 and 2 are filaments 1 and 2. 3 means that the next number, plus 3, is the filament. If that next number is 15, the one after it is added too, and so on.
+- **Highest two bits, if it is divided:** which corner to start from. The pieces follow, last piece first. Each piece can be divided again.
+
+Call the corners A, B and C, starting from that corner, and the middles of the sides AB, BC and CA. The pieces are then, first to last:
+
+| Sides split | Pieces |
+|---|---|
+| 1 | A B BC, then BC C A |
+| 2 | A AB CA, then AB B CA, then B C CA |
+| 3 | A AB CA, then AB B BC, then BC C CA, then AB BC CA |
+
+For example, `8` is filament 2, and `0C` is filament 3.
+
+This comes from reading the public source code of PrusaSlicer and Bambu Studio. We checked it by slicing a painted slab with PrusaSlicer 2.7.2: in all 142 painted pieces, it printed with the filament that StowBench shows. That check is one of our tests.
+
+### Where the filament list is
+
+Bambu Studio and OrcaSlicer keep it in `Metadata/project_settings.config`, as `filament_colour` and `filament_settings_id`. PrusaSlicer keeps it in `Metadata/Slic3r_PE.config`, under the same names. There, an `extruder_colour` is used instead of the filament's color if it is set.
+
+### Which color a spot has
+
 To find the color of a spot, StowBench looks in this order:
 
 1. Paint on that spot
@@ -55,6 +81,14 @@ To find the color of a spot, StowBench looks in this order:
 4. The first filament
 
 This follows [a published description of Bambu and Orca files](https://dev.to/joyfunc/whats-actually-inside-a-bambuorca-3mf-24p0). These formats have no official specification that we have found, so StowBench must be tested against files from each slicer and version.
+
+### Colors that are not from a slicer
+
+A 3MF can also list materials or plain colors, and say which one each triangle has. StowBench uses these if no slicer listed its filaments. Each material becomes a filament, even if two have the same color. Plain colors become one filament for each different color.
+
+The standard also allows things that a filament printer can't do. If the corners of a triangle have different colors, StowBench shows the first one, and says that the colors were simplified. Pictures and mixtures of materials are not read, and the app says so.
+
+Colors that change at a certain height, or inside a helper shape, are print settings, so they are not shown.
 
 ## What StowBench keeps in a 3MF
 

@@ -21,6 +21,7 @@ pub const WIDTH: &str = "Width (X)";
 pub const DEPTH: &str = "Depth (Y)";
 pub const HEIGHT: &str = "Height (Z)";
 pub const TRIANGLES: &str = "Triangles";
+pub const FILAMENTS: &str = "Filaments";
 pub const PARTS: &str = "Parts";
 pub const SHOW_ALL: &str = "Show all";
 pub const HIDE_ALL: &str = "Hide all";
@@ -56,6 +57,13 @@ pub fn window_title(file: &str) -> String {
 
 pub fn millimetres(value: f32) -> String {
     format!("{value:.2} mm")
+}
+
+pub fn filament(number: usize, name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!("{number}  {name}"),
+        None => format!("{number}"),
+    }
 }
 
 /// Writes 1234567 as 1,234,567.

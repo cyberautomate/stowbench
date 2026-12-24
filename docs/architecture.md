@@ -1,6 +1,6 @@
 # Architecture
 
-This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens STL, OBJ and 3MF files and the app shows them. Commands, undo, paint and saving are not built yet.
+This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens STL, OBJ and 3MF files and the app shows them. It reads and shows paint, but can't change it yet. Commands, undo and saving are not built yet.
 
 ## The two halves
 
@@ -24,7 +24,7 @@ They are separate so that every tool can be tested without a window. It also mea
 
 In the source code, the engine is `crates/engine` and the app is `crates/app`.
 
-The app opens files on a background thread, so the window never freezes. The graphics card works out how each triangle faces, so only points and triangles are sent to it. Copies of the same shape share one mesh, in memory and on the graphics card.
+The app opens files on a background thread, so the window never freezes. The graphics card works out how each triangle faces, so only points and triangles are sent to it. To draw paint, the app puts the triangles with the same filament together and draws each group in its color. Copies of the same shape share one mesh, in memory and on the graphics card.
 
 ## What a model looks like in memory
 
@@ -65,6 +65,7 @@ StowBench uses existing open source libraries for groundwork. The tools and the 
 | Joining triangles | rustc-hash | **Decided.** Finds matching corners quickly. MIT or Apache-2.0 |
 | OBJ | Our own reader | **Decided.** Only a small part of the format matters here, and our own reader can name the line that is wrong |
 | 3MF | Our own reader | **Decided.** The libraries we tried could not open real slicer files. See [the record](adr/0007-our-own-3mf-reader.md) |
+| Slicer settings | serde_json | **Decided.** Reads the filament list of Bambu Studio and OrcaSlicer. MIT or Apache-2.0 |
 | Zip archives | zip | **Decided.** For 3MF. MIT |
 | XML text | quick-xml | **Decided.** For 3MF. Reads a file piece by piece, so large models don't fill the memory. MIT |
 | Cutting and combining solids | Manifold, through manifold3d | Needs a C++ compiler and CMake to build. To be compared with boolmesh in [the cut ticket](https://github.com/cyberautomate/stowbench/issues/26). Apache-2.0 |

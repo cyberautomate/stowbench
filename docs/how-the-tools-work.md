@@ -1,6 +1,6 @@
 # How the tools work
 
-This page explains what each tool does and what happens inside it. So far, only opening and viewing files is built, without their colors. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
+This page explains what each tool does and what happens inside it. So far, only opening and viewing files is built. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
 
 Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
 
@@ -34,10 +34,12 @@ The tools are listed on the left, the model is in the middle, and the options fo
 1. StowBench reads the file and lists its parts.
 2. It joins triangles whose corners are in the same place. STL files store every triangle separately, so this step finds out which ones touch.
 3. It converts sizes to millimetres. STL and OBJ files do not record a unit, so their numbers are treated as millimetres, and the app says so.
-4. It reads the colors, if there are any. *(Not built yet)*
+4. It reads the filament list and the colors from a 3MF, if there are any.
 5. It runs the mesh check in the background. *(Not built yet)*
 
 **Parts without a name** are named after the file. If two parts have the same name, the second becomes "name (2)".
+
+**Colors:** the filaments are listed on the right, with their numbers, names and colors, in the same order as in the slicer. A model without colors is shown in blue. Very dark filaments look a little lighter than they are, because light would not show their shape otherwise. If some colors can't be read, the app says so and still opens the shape.
 
 **Shapes that are not part of the print:** slicer projects can hold shapes that only guide the slicer, such as support blockers and areas with other settings. StowBench leaves them out and says how many there were.
 
@@ -54,7 +56,7 @@ The tools are listed on the left, the model is in the middle, and the options fo
 | Zoom | Wheel | + and - |
 | See the whole model again | **Fit to window** | Home |
 
-Click the view, or reach it with Tab, before using the keyboard. The outside of a model is blue. If you see red, you are looking at the inside through a hole, or at a face that points the wrong way.
+Click the view, or reach it with Tab, before using the keyboard. The outside of a model has the color of its filament, or is blue if it has none. If you see an orange-red that is not one of the filaments, you are looking at the inside through a hole, or at a face that points the wrong way.
 
 ## Save a copy
 
