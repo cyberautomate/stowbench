@@ -4,6 +4,7 @@
 //! `docs/architecture.md` for how it fits with the app, and `GLOSSARY.md` for
 //! the words used here.
 
+mod edit;
 mod model;
 mod obj;
 mod open;
@@ -12,6 +13,7 @@ mod save;
 mod stl;
 mod threemf;
 
+pub use edit::{Command, EditError, History};
 pub use model::{Bounds, Mesh, Model, Part, Placement, Printer, Slicer};
 pub use open::{FileType, Note, OPENS, OpenError, Opened, open_file};
 pub use paint::{Filament, FilamentNumber, Paint};

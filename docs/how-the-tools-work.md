@@ -1,6 +1,6 @@
 # How the tools work
 
-This page explains what each tool does and what happens inside it. So far, opening, viewing and saving files is built. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
+This page explains what each tool does and what happens inside it. So far, opening, viewing, resizing and saving are built, with undo and redo. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
 
 Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
 
@@ -27,7 +27,7 @@ That is why holes matter. If the skin has a gap, there is no clear inside, and t
 
 **What you do:** press Open, or drop a file on the window. Turn, pan and zoom with the mouse. If the file has more than one part, they are listed by name on the right. Clear the box beside a part to hide it.
 
-The tools are listed on the left, the model is in the middle, and the options for the current tool are on the right. The app follows the Windows light or dark setting. Sizes are in millimetres, and you can switch to inches.
+The tools are listed on the left, the model is in the middle, and the options for the current tool are on the right. The app follows the Windows light or dark setting, and shows sizes in millimetres. At the bottom left you can choose inches, or a light or dark look that stays the same. The app remembers both choices.
 
 **What happens:**
 
@@ -80,11 +80,27 @@ A 3MF keeps the shape, part names, positions and colors, but not the slicer's pr
 
 *Ticket: [resize, with undo](https://github.com/cyberautomate/stowbench/issues/14)*
 
-**What you do:** type a percentage, or an exact width, depth or height.
+**What you do:** choose **Resize** on the left. Type an exact width, depth or height, or a percentage. The new size is shown under the boxes. Press **Resize**, or Enter, to apply it.
 
-**What happens:** every point in the model moves by the same proportion. If you unlock the directions, each can change by itself. The new size is shown before you apply it.
+You can add the unit yourself, such as `80mm` or `3in`. Without one, the app uses the unit chosen at the bottom left. Both `12.5` and `12,5` work.
 
-This tool also introduces undo and redo, which every other tool shares.
+**What happens:**
+
+1. StowBench works out how much larger or smaller the model must become. The three directions stay in proportion, unless you clear **Keep proportions**. Then each can change by itself.
+2. It refuses sizes that make no sense, such as zero, a negative number or a word, and says what to type instead. The largest size is 1,000,000 mm (1 km), and the smallest is 0.001 mm.
+3. The whole model changes around the middle of its underside, so it stays where it stands. Hidden parts change too, and parts keep their places beside each other.
+
+Paint grows and shrinks with the model. The original file is not changed until you save over it.
+
+## Undo and redo
+
+*Ticket: [resize, with undo](https://github.com/cyberautomate/stowbench/issues/14)*
+
+**What you do:** press **Undo** or Ctrl+Z to go back one step, and **Redo** or Ctrl+Y to go forward again. Point at a button to see which change it would undo.
+
+**What happens:** StowBench remembers the model as it was before every change, for as long as the model is open. Going back restores it exactly, and does not calculate it again. A new change after an undo replaces the steps you went back over. Opening another file starts a new list. While you type in a box, Ctrl+Z undoes your typing instead.
+
+Every other tool will use the same list.
 
 ## Mesh check
 

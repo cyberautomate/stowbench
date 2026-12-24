@@ -2,10 +2,34 @@
 //!
 //! Keeping them together makes them easy to review, and to translate later.
 
+use stowbench_engine::Command;
+
 pub const APP_NAME: &str = "StowBench";
 
 pub const TOOLS: &str = "Tools";
 pub const TOOL_VIEW: &str = "View";
+pub const TOOL_RESIZE: &str = "Resize";
+
+pub const UNDO: &str = "Undo";
+pub const UNDO_HINT: &str = "Ctrl+Z";
+pub const REDO: &str = "Redo";
+pub const REDO_HINT: &str = "Ctrl+Y";
+
+pub const UNIT: &str = "Unit";
+pub const THEME: &str = "Theme";
+pub const THEME_SYSTEM: &str = "Match Windows";
+pub const THEME_LIGHT: &str = "Light";
+pub const THEME_DARK: &str = "Dark";
+
+pub const IN_PROPORTION: &str = "Keep proportions";
+pub const IN_PROPORTION_HINT: &str = "Clear this to change each direction by itself.";
+pub const SIZE_NEW: &str = "New size";
+pub const RESIZE_APPLY: &str = "Resize";
+pub const RESIZE_HIDDEN: &str = "Hidden parts are resized too.";
+pub const RESIZE_RESET: &str = "Start over";
+pub const ERROR_NO_NUMBER: &str = "Type a number, such as 80 or 12.5.";
+pub const ERROR_COMMA: &str = "The comma can mean two things here. Type 1250 for a thousand and more, or 1.25 for a little over one.";
+pub const ERROR_NOT_ABOVE_ZERO: &str = "Type a number that is more than zero.";
 
 pub const OPEN_BUTTON: &str = "Open file…";
 pub const OPEN_HINT: &str = "Ctrl+O";
@@ -90,8 +114,18 @@ pub fn window_title(file: &str) -> String {
     format!("{file} - {APP_NAME}")
 }
 
-pub fn millimetres(value: f32) -> String {
-    format!("{value:.2} mm")
+/// The name of a change, after "Undo" or "Redo".
+pub fn change(command: Command) -> &'static str {
+    match command {
+        Command::Resize(_) => "resize",
+    }
+}
+
+/// Up to two digits after the point, and none that say nothing.
+pub fn short_number(value: f64) -> String {
+    let text = format!("{value:.2}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    text.to_owned()
 }
 
 pub fn filament(number: usize, name: Option<&str>) -> String {
@@ -116,7 +150,13 @@ pub fn count(value: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::count;
+    use super::{count, short_number};
+
+    #[test]
+    fn short_numbers_have_no_empty_digits() {
+        let shown = [100.0, 12.5, 33.333, 0.25].map(short_number);
+        assert_eq!(shown, ["100", "12.5", "33.33", "0.25"].map(String::from));
+    }
 
     #[test]
     fn counts_are_grouped_in_thousands() {

@@ -7,17 +7,35 @@ use eframe::egui::{
     self, Align2, Key, KeyboardShortcut, Modifiers, PointerButton, RichText, Sense,
 };
 use glam::Vec2;
-use stowbench_engine::{Format, OPENS};
+use stowbench_engine::{Command, Format, OPENS};
 
 use crate::camera::Camera;
+use crate::resize::ResizeTool;
 use crate::save_window::{Answer, SaveWindow};
 use crate::session::{OpenModel, Session};
+use crate::settings::{Settings, Unit};
 use crate::{text, viewport};
 
 const OPEN_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 
+const UNDO_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+const REDO_SHORTCUTS: [KeyboardShortcut; 2] = [
+    KeyboardShortcut::new(Modifiers::COMMAND, Key::Y),
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z),
+];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Tool {
+    #[default]
+    View,
+    Resize,
+}
+
 pub struct StowBench {
+    settings: Settings,
+    tool: Tool,
+    resize: ResizeTool,
     session: Session,
     camera: Camera,
     save_window: Option<SaveWindow>,
@@ -28,6 +46,9 @@ pub struct StowBench {
 struct Asked {
     open: bool,
     save: bool,
+    undo: bool,
+    redo: bool,
+    change: Option<Command>,
 }
 
 impl StowBench {
@@ -41,7 +62,12 @@ impl StowBench {
             .ok_or(text::ERROR_START)?;
         viewport::install(graphics);
 
+        let settings = Settings::load(context.storage);
+        context.egui_ctx.set_theme(settings.theme);
         let mut app = Self {
+            settings,
+            tool: Tool::default(),
+            resize: ResizeTool::default(),
             session: Session::default(),
             camera: Camera::fitting(1.0),
             save_window: None,
@@ -120,20 +146,103 @@ impl StowBench {
                 .on_hover_text(text::SAVE_HINT)
                 .clicked();
         });
+        let history = self.session.model().map(|model| &model.history);
+        ui.columns_const(|[left, right]| {
+            for (ui, name, keys, change, pressed) in [
+                (
+                    left,
+                    text::UNDO,
+                    text::UNDO_HINT,
+                    history.and_then(|history| history.can_undo()),
+                    &mut asked.undo,
+                ),
+                (
+                    right,
+                    text::REDO,
+                    text::REDO_HINT,
+                    history.and_then(|history| history.can_redo()),
+                    &mut asked.redo,
+                ),
+            ] {
+                ui.add_enabled_ui(change.is_some(), |ui| {
+                    let size = [ui.available_width(), 28.0];
+                    let mut button = ui.add_sized(size, egui::Button::new(name));
+                    if let Some(change) = change {
+                        let change = text::change(change);
+                        button = button.on_hover_text(format!("{name} {change} ({keys})"));
+                    }
+                    *pressed |= button.clicked();
+                });
+            }
+        });
         ui.add_space(12.0);
         ui.label(RichText::new(text::TOOLS).strong());
-        // The only tool so far. The others will be listed under it.
-        let _ = ui.selectable_label(true, text::TOOL_VIEW);
+        for (tool, name) in [
+            (Tool::View, text::TOOL_VIEW),
+            (Tool::Resize, text::TOOL_RESIZE),
+        ] {
+            ui.selectable_value(&mut self.tool, tool, name);
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(8.0);
+            // From the bottom up, so the last comes first.
+            self.settings(ui);
+        });
     }
 
-    fn details(&mut self, ui: &mut egui::Ui) {
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        let theme = &mut self.settings.theme;
+        let themes = [
+            (egui::ThemePreference::System, text::THEME_SYSTEM),
+            (egui::ThemePreference::Light, text::THEME_LIGHT),
+            (egui::ThemePreference::Dark, text::THEME_DARK),
+        ];
+        let chosen = themes.iter().find(|(choice, _)| choice == theme);
+        let before = *theme;
+        let label = |name: &str| RichText::new(name).strong();
+        egui::ComboBox::from_id_salt("theme")
+            .width(ui.available_width())
+            .selected_text(chosen.map_or("", |(_, name)| name))
+            .show_ui(ui, |ui| {
+                for (choice, name) in themes {
+                    ui.selectable_value(theme, choice, name);
+                }
+            });
+        if *theme != before {
+            ui.ctx().set_theme(*theme);
+        }
+        ui.label(label(text::THEME));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for unit in [Unit::Millimetres, Unit::Inches] {
+                ui.selectable_value(&mut self.settings.unit, unit, unit.symbol());
+            }
+        });
+        ui.label(label(text::UNIT));
+    }
+
+    /// Changes the model, and everything that depends on it.
+    fn edit(&mut self, change: impl FnOnce(&mut OpenModel) -> bool) {
+        let Some(model) = self.session.model_mut() else {
+            return;
+        };
+        if change(model) {
+            let radius = radius(model);
+            self.camera.rescale(radius);
+            self.resize.start_over();
+        }
+    }
+
+    fn details(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         ui.add_space(8.0);
         ui.heading(text::MODEL);
         let Some(model) = self.session.model_mut() else {
             ui.label(text::NO_MODEL);
             return;
         };
-        let [width, depth, height] = model.bounds.size().map(text::millimetres);
+        let unit = self.settings.unit;
+        let size = model.bounds.size();
+        let [width, depth, height] = size.map(|length| unit.length(length.into()));
         ui.label(text::FILE);
         ui.add(egui::Label::new(RichText::new(&model.file_name).strong()).truncate())
             .on_hover_text(&model.file_name);
@@ -145,18 +254,32 @@ impl StowBench {
                 (text::WIDTH, &width),
                 (text::DEPTH, &depth),
                 (text::HEIGHT, &height),
-                (text::TRIANGLES, &text::count(model.model.triangle_count())),
+                (
+                    text::TRIANGLES,
+                    &text::count(model.model().triangle_count()),
+                ),
             ],
         );
+        if self.tool == Tool::Resize {
+            ui.add_space(16.0);
+            let now = Arc::clone(model.model());
+            let has_hidden = model.visible.contains(&false);
+            asked.change = self
+                .resize
+                .show(ui, size, unit, |change| change.run(&now).map(drop));
+            if has_hidden {
+                ui.label(RichText::new(text::RESIZE_HIDDEN).small());
+            }
+        }
         for note in &model.notes {
             ui.add_space(4.0);
             ui.label(RichText::new(note).small());
         }
-        if !model.model.palette.is_empty() {
+        if !model.model().palette.is_empty() {
             ui.add_space(16.0);
             filament_list(ui, model);
         }
-        if model.model.parts.len() > 1 {
+        if model.model().parts.len() > 1 {
             ui.add_space(16.0);
             part_list(ui, model);
         }
@@ -342,8 +465,8 @@ impl eframe::App for StowBench {
         if self.session.update()
             && let Some(model) = self.session.model()
         {
-            let size = glam::Vec3::from(model.bounds.size());
-            self.camera = Camera::fitting(size.length() / 2.0);
+            self.camera = Camera::fitting(radius(model));
+            self.resize.start_over();
             let title = text::window_title(&model.file_name);
             context.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
@@ -357,26 +480,47 @@ impl eframe::App for StowBench {
         let mut asked = Asked {
             open: ui.input_mut(|input| input.consume_shortcut(&OPEN_SHORTCUT)),
             save: ui.input_mut(|input| input.consume_shortcut(&SAVE_SHORTCUT)),
+            ..Default::default()
         };
-        if ui.input(|input| input.key_pressed(Key::Home)) {
+        // A text box has its own use for these keys, and its own undo.
+        let is_typing = context.text_edit_focused();
+        if !is_typing && self.save_window.is_none() {
+            // Redo first, because undo would also accept its keys.
+            asked.redo = ui.input_mut(|input| {
+                REDO_SHORTCUTS
+                    .iter()
+                    .any(|shortcut| input.consume_shortcut(shortcut))
+            });
+            asked.undo = ui.input_mut(|input| input.consume_shortcut(&UNDO_SHORTCUT));
+        }
+        if !is_typing && ui.input(|input| input.key_pressed(Key::Home)) {
             self.camera.reset();
         }
 
         egui::Panel::left("tools")
             .resizable(false)
-            .exact_size(140.0)
+            .exact_size(152.0)
             .show(ui, |ui| self.tools(ui, &mut asked));
         egui::Panel::right("details")
             .default_size(250.0)
             .size_range(220.0..=400.0)
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.details(ui));
+                egui::ScrollArea::vertical().show(ui, |ui| self.details(ui, &mut asked));
             });
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let background = ui.visuals().extreme_bg_color;
             ui.painter().rect_filled(ui.max_rect(), 0.0, background);
             asked.open |= self.model_view(ui);
         });
+
+        if asked.undo {
+            self.edit(OpenModel::undo);
+        } else if asked.redo {
+            self.edit(OpenModel::redo);
+        } else if let Some(change) = asked.change {
+            // The panel has checked that this will work.
+            self.edit(|model| model.apply(change).is_ok());
+        }
 
         if let Some(mut window) = self.save_window.take()
             && let Some(model) = self.session.model()
@@ -394,9 +538,23 @@ impl eframe::App for StowBench {
         }
     }
 
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.settings.save(storage);
+    }
+
+    /// Only the choices in [`Settings`] are worth keeping.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn on_exit(&mut self) {
         self.session.finish_saving();
     }
+}
+
+/// Half the length of the longest diagonal.
+fn radius(model: &OpenModel) -> f32 {
+    glam::Vec3::from(model.bounds.size()).length() / 2.0
 }
 
 fn pairs(ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]) {
@@ -412,8 +570,8 @@ fn pairs(ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]) {
 /// Every filament in the palette, with its color and number.
 fn filament_list(ui: &mut egui::Ui, model: &OpenModel) {
     ui.heading(text::FILAMENTS);
-    long_list(ui, "filaments", model.model.palette.len(), |ui, index| {
-        let filament = &model.model.palette[index];
+    long_list(ui, "filaments", model.model().palette.len(), |ui, index| {
+        let filament = &model.model().palette[index];
         ui.horizontal(|ui| {
             let size = egui::Vec2::splat(ui.spacing().icon_width);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -451,7 +609,7 @@ fn long_list(ui: &mut egui::Ui, id: &str, count: usize, mut row: impl FnMut(&mut
 fn part_list(ui: &mut egui::Ui, model: &mut OpenModel) {
     ui.horizontal(|ui| {
         ui.heading(text::PARTS);
-        ui.label(text::count(model.model.parts.len()));
+        ui.label(text::count(model.model().parts.len()));
     });
     ui.horizontal(|ui| {
         if ui.button(text::SHOW_ALL).clicked() {
@@ -461,8 +619,8 @@ fn part_list(ui: &mut egui::Ui, model: &mut OpenModel) {
             model.visible.fill(false);
         }
     });
-    long_list(ui, "parts", model.model.parts.len(), |ui, index| {
-        let name = &model.model.parts[index].name;
+    long_list(ui, "parts", model.model().parts.len(), |ui, index| {
+        let name = &model.history.model().parts[index].name;
         ui.checkbox(&mut model.visible[index], name)
             .on_hover_text(name);
     });

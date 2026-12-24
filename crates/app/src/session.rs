@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
 
-use stowbench_engine::{Bounds, Format, Model, open_file, save_copy};
+use stowbench_engine::{Bounds, Command, EditError, Format, History, Model, open_file, save_copy};
 
 use crate::text;
 use crate::viewport::ViewModel;
@@ -16,13 +16,48 @@ pub struct OpenModel {
     pub bounds: Bounds,
     /// The folder the file is in.
     pub folder: PathBuf,
-    /// Shared with the thread that saves it.
-    pub model: Arc<Model>,
+    pub history: History,
     /// Whether each part is shown in the 3D view.
     pub visible: Vec<bool>,
     /// What the person should know about how the file was opened.
     pub notes: Vec<String>,
     pub view: Arc<ViewModel>,
+}
+
+impl OpenModel {
+    pub fn model(&self) -> &Arc<Model> {
+        self.history.model()
+    }
+
+    pub fn apply(&mut self, command: Command) -> Result<(), EditError> {
+        self.history.apply(command)?;
+        self.refresh();
+        Ok(())
+    }
+
+    /// Returns false if there is nothing to undo.
+    pub fn undo(&mut self) -> bool {
+        let is_undone = self.history.undo();
+        self.refresh();
+        is_undone
+    }
+
+    /// Returns false if there is nothing to redo.
+    pub fn redo(&mut self) -> bool {
+        let is_redone = self.history.redo();
+        self.refresh();
+        is_redone
+    }
+
+    /// Brings everything else up to date with the model.
+    fn refresh(&mut self) {
+        let model = self.history.model();
+        if let Some(bounds) = model.bounds() {
+            self.bounds = bounds;
+        }
+        self.view = Arc::new(ViewModel::new(model, self.bounds, Some(&self.view)));
+        self.visible.resize(model.parts.len(), true);
+    }
 }
 
 pub struct Problem {
@@ -91,7 +126,7 @@ impl Session {
         if self.saving.is_some() {
             return;
         }
-        let model = Arc::clone(&open.model);
+        let model = Arc::clone(open.model());
         let (sender, result) = channel();
         self.problem = None;
         self.saved = None;
@@ -225,10 +260,10 @@ fn prepare(path: &Path, file_name: String) -> Result<OpenModel, String> {
         file_name,
         folder: path.parent().unwrap_or(Path::new("")).to_owned(),
         bounds,
-        view: Arc::new(ViewModel::new(&model, bounds)),
+        view: Arc::new(ViewModel::new(&model, bounds, None)),
         visible: vec![true; model.parts.len()],
         notes: opened.notes.iter().map(ToString::to_string).collect(),
-        model: Arc::new(model),
+        history: History::new(model),
     })
 }
 
@@ -301,6 +336,27 @@ mod tests {
         assert_eq!(session.model().unwrap().file_name, "source.stl");
         assert!(open_and_wait(&mut session, target));
         assert!(session.saved().is_none());
+    }
+
+    #[test]
+    fn a_resized_model_is_what_gets_saved() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("small.stl", TRIANGLE)));
+        let model = session.model_mut().unwrap();
+        model.apply(Command::Resize([2.0; 3])).unwrap();
+        assert_eq!(model.bounds.size(), [8.0, 6.0, 0.0]);
+        let target = file("large.stl", "");
+        save_and_wait(&mut session, target.clone(), true);
+
+        let model = session.model_mut().unwrap();
+        assert!(model.undo());
+        assert_eq!(model.bounds.size(), [4.0, 3.0, 0.0]);
+        assert!(model.redo());
+        assert!(open_and_wait(&mut session, target));
+        let model = session.model_mut().unwrap();
+        assert_eq!(model.bounds.size(), [8.0, 6.0, 0.0]);
+        // The history belongs to the model that was open before.
+        assert!(!model.undo());
     }
 
     #[test]

@@ -101,6 +101,8 @@ No single file works well in all of them, which is why the save window asks. **A
 
 A shape that is used many times is stored once, so copies hardly make the file larger.
 
+A file stores a part's place, turn and size separately from its shape, and slicers read these well. The exception is a part that was turned and then stretched in one direction, which makes it lean. Not every slicer handles that, so StowBench moves the points of the shape itself instead.
+
 ## What StowBench keeps in a 3MF
 
 When you save a 3MF, StowBench writes the model for the slicer you choose: Bambu Studio or OrcaSlicer, PrusaSlicer, or general use. It lists what will be left out before it saves.
