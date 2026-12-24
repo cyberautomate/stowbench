@@ -9,6 +9,21 @@ pub const TOOL_VIEW: &str = "View";
 
 pub const OPEN_BUTTON: &str = "Open file…";
 pub const OPEN_HINT: &str = "Ctrl+O";
+pub const SAVE_BUTTON: &str = "Save a copy…";
+pub const SAVE_HINT: &str = "Ctrl+S";
+pub const SAVE_TITLE: &str = "Save a copy";
+pub const SAVE_TYPE: &str = "Type of file";
+pub const SAVE_3MF: &str = "3MF (recommended)";
+pub const SAVE_STL: &str = "STL";
+pub const SAVE_OBJ: &str = "OBJ";
+pub const SAVE_SLICER: &str = "Which slicer will you open it in?";
+pub const SLICER_BAMBU: &str = "Bambu Studio or OrcaSlicer";
+pub const SLICER_PRUSA: &str = "PrusaSlicer";
+pub const SLICER_OTHER: &str = "Another program";
+pub const SAVE_LOSSES: &str = "The copy won't have:";
+pub const SAVE_HIDDEN: &str = "Hidden parts are saved too.";
+pub const SAVE_CHOOSE: &str = "Choose where to save…";
+pub const CANCEL: &str = "Cancel";
 pub const FILE_TYPES: &str = "3D models (STL, OBJ, 3MF)";
 pub const EMPTY_TITLE: &str = "Drop an STL, OBJ or 3MF file here";
 pub const EMPTY_BODY: &str = "or choose one from your computer";
@@ -40,11 +55,30 @@ pub const VIEW_LABEL: &str = "3D view of the model";
 pub const DISMISS: &str = "Close";
 pub const ERROR_UNEXPECTED: &str =
     "Something went wrong inside StowBench while opening this file. The file has not been changed.";
+pub const ERROR_SAVE_UNEXPECTED: &str = "Something went wrong inside StowBench while saving. If there was already a file with this name, it has not been changed.";
 pub const ERROR_START: &str =
     "StowBench could not start its 3D view. Updating your graphics driver may help.";
 
 pub fn opening(file: &str) -> String {
     format!("Opening {file}…")
+}
+
+pub fn saving(file: &str) -> String {
+    format!("Saving {file}…")
+}
+
+pub fn saved(file: &str) -> String {
+    format!("Saved {file}")
+}
+
+pub fn could_not_save(file: &str) -> String {
+    format!("Could not save {file}")
+}
+
+/// The name suggested for a copy of a file.
+pub fn copy_name(file: &str, extension: &str) -> String {
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    format!("{stem} copy.{extension}")
 }
 
 pub fn could_not_open(file: &str) -> String {

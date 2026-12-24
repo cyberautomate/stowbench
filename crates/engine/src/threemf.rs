@@ -1,4 +1,4 @@
-//! Reads 3MF files.
+//! Reads and writes 3MF files.
 //!
 //! A 3MF is a zip archive of XML files. The main one lists objects, and a
 //! build list that says which objects to print and where. An object is either
@@ -9,6 +9,7 @@
 //! this module puts the parts together. See `docs/file-formats.md`.
 
 mod package;
+mod write;
 mod xml;
 
 use std::collections::{HashMap, HashSet};
@@ -17,11 +18,16 @@ use std::io::BufRead;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::model::{Mesh, Model, Part, Placement};
+use crate::model::{Mesh, Model, Part, Placement, Slicer};
 use crate::open::{Note, OpenError, Opened};
 use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Paint, Spot};
 use package::Package;
+pub(crate) use write::write;
 use xml::{ColorAt, Contents, Damaged, Object, Settings};
+
+/// Where slicers describe the pieces of each object.
+const BAMBU_PARTS: &str = "Metadata/model_settings.config";
+const PRUSA_PARTS: &str = "Metadata/Slic3r_PE_model.config";
 
 /// Repeated and nested objects let a tiny file describe an endless model, so
 /// there has to be a limit somewhere.
@@ -33,27 +39,33 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
     let mut package = Package::open(file)?;
     let main = package.main_model()?;
     let mut settings = Settings::default();
-    for name in [
-        // Bambu Studio and OrcaSlicer
-        "Metadata/model_settings.config",
-        // PrusaSlicer
-        "Metadata/Slic3r_PE_model.config",
-    ] {
+    let mut slicer = None;
+    for (name, owner) in [(BAMBU_PARTS, Slicer::Bambu), (PRUSA_PARTS, Slicer::Prusa)] {
         if package.contains(name) {
+            slicer = Some(owner);
             package.read(name, |text| xml::read_settings(text, &mut settings))?;
         }
     }
 
     let mut colors = Colors::default();
     type Reader = fn(&mut dyn BufRead) -> Result<Vec<Filament>, Damaged>;
-    for (name, reader) in [
+    for (name, reader, owner) in [
         (
             "Metadata/project_settings.config",
             xml::read_bambu_filaments as Reader,
+            Slicer::Bambu,
         ),
-        ("Metadata/Slic3r_PE.config", xml::read_prusa_filaments),
+        (
+            "Metadata/Slic3r_PE.config",
+            xml::read_prusa_filaments,
+            Slicer::Prusa,
+        ),
     ] {
-        if colors.palette.is_empty() && package.contains(name) {
+        if !package.contains(name) {
+            continue;
+        }
+        slicer = slicer.or(Some(owner));
+        if colors.palette.is_empty() {
             match package.read(name, reader) {
                 Ok(filaments) => colors.palette = filaments,
                 // The shape is worth opening even without its colors.
@@ -72,12 +84,15 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
         files: HashMap::new(),
         shapes: HashMap::new(),
         parts: Vec::new(),
+        groups: Vec::new(),
         helpers: HashSet::new(),
         steps: 0,
     };
     let contents = assembly.file(&main)?;
     for item in &contents.build {
         let file = item.file.as_ref().unwrap_or(&main);
+        let name = assembly.name_of(file, item.object)?;
+        assembly.groups.push(name);
         assembly.add(file, item.object, item.object, item.placement, 0)?;
     }
 
@@ -143,6 +158,8 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
         model: Model {
             parts: assembly.parts,
             palette: colors.palette,
+            groups: assembly.groups,
+            slicer,
         },
         notes,
     })
@@ -228,6 +245,8 @@ struct Assembly {
     /// Shapes that are ready, so that repeated objects share them.
     shapes: HashMap<Address, Vec<Shape>>,
     parts: Vec<Part>,
+    /// One for each item in the build list.
+    groups: Vec<Option<String>>,
     /// Shapes that are not printed, by object and position in it.
     helpers: HashSet<(Address, usize)>,
     steps: usize,
@@ -241,6 +260,15 @@ impl Assembly {
         let contents = Rc::new(self.package.read(name, xml::read_model)?);
         self.files.insert(name.to_owned(), Rc::clone(&contents));
         Ok(contents)
+    }
+
+    /// The name of an object in the build list. Slicers keep their own names.
+    fn name_of(&mut self, file: &str, id: u32) -> Result<Option<String>, OpenError> {
+        let contents = self.file(file)?;
+        let settings = self.settings.objects.get(&id);
+        Ok(settings
+            .and_then(|settings| settings.name.clone())
+            .or_else(|| contents.objects.get(&id)?.name.clone()))
     }
 
     /// Adds an object, and everything inside it, to the list of parts.
@@ -288,21 +316,19 @@ impl Assembly {
                 .and_then(|settings| settings.filament);
             // Slicers use the first filament for anything that has none.
             let first = self.colors.is_from_slicer.then_some(FilamentNumber::MIN);
-            let object_name = self
-                .settings
-                .objects
-                .get(&top)
-                .and_then(|settings| settings.name.clone());
+            let group = self.groups.len() - 1;
+            let group_name = self.groups[group].clone();
             for shape in self.shapes(file, id, &contents, object)? {
                 let name = shape
                     .name
                     .or_else(|| described.as_ref().and_then(|piece| piece.name.clone()))
                     .or_else(|| object.name.clone())
-                    .or_else(|| object_name.clone());
+                    .or_else(|| group_name.clone());
                 self.parts.push(Part {
                     name: name.unwrap_or_default(),
                     mesh: shape.mesh,
                     placement,
+                    group,
                     filament: described
                         .as_ref()
                         .and_then(|piece| piece.filament)

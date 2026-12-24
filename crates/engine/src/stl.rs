@@ -1,4 +1,4 @@
-//! Reads STL files.
+//! Reads and writes STL files.
 //!
 //! There are two kinds. Binary files have an 80-byte header, a count, and 50
 //! bytes per triangle. Text files spell everything out in words. Both store
@@ -7,8 +7,11 @@
 //! The direction stored with each triangle is ignored. It is often wrong, and
 //! the order of the corners already says which way the triangle faces.
 
-use crate::model::Mesh;
+use std::io::{self, Write};
+
+use crate::model::{Mesh, Model};
 use crate::open::OpenError;
+use crate::save::placed_triangles;
 
 const HEADER: usize = 80;
 const START: usize = HEADER + 4;
@@ -125,4 +128,42 @@ fn read_text(bytes: &[u8]) -> Result<Mesh, OpenError> {
         return Err(OpenError::Unfinished);
     }
     Mesh::from_file(triangles.into_iter())
+}
+
+/// Writes a binary file with every part where it sits in the model.
+pub(crate) fn write(model: &Model, file: &mut dyn Write) -> io::Result<()> {
+    let count = u32::try_from(model.triangle_count())
+        .map_err(|_| io::Error::other("too many triangles for an STL file"))?;
+    // This must not begin with "solid", which marks a text file.
+    let mut header = [b' '; HEADER];
+    let words = b"Saved by StowBench. Sizes are in millimetres.";
+    header[..words.len()].copy_from_slice(words);
+    file.write_all(&header)?;
+    file.write_all(&count.to_le_bytes())?;
+    for corners in placed_triangles(model) {
+        let mut record = [0; RECORD];
+        let values = std::iter::once(direction(corners)).chain(corners).flatten();
+        for (place, value) in record.chunks_exact_mut(4).zip(values) {
+            place.copy_from_slice(&value.to_le_bytes());
+        }
+        file.write_all(&record)?;
+    }
+    Ok(())
+}
+
+/// The direction a triangle faces, or zero if it has no area.
+fn direction([a, b, c]: Triangle) -> [f32; 3] {
+    let from_a = |p: [f32; 3]| [0, 1, 2].map(|axis| f64::from(p[axis]) - f64::from(a[axis]));
+    let (u, v) = (from_a(b), from_a(c));
+    let cross = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let length = cross.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if length > 0.0 && length.is_finite() {
+        cross.map(|value| (value / length) as f32)
+    } else {
+        [0.0; 3]
+    }
 }

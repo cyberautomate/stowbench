@@ -1,6 +1,6 @@
 # How the tools work
 
-This page explains what each tool does and what happens inside it. So far, only opening and viewing files is built. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
+This page explains what each tool does and what happens inside it. So far, opening and viewing files is built, and saving a copy without its colors. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
 
 Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
 
@@ -62,17 +62,17 @@ Click the view, or reach it with Tab, before using the keyboard. The outside of 
 
 *Tickets: [save](https://github.com/cyberautomate/stowbench/issues/13), [save colors](https://github.com/cyberautomate/stowbench/issues/16)*
 
-**What you do:** choose a format, and for 3MF choose which slicer it is for.
+**What you do:** press **Save a copy**, or Ctrl+S. Choose a format, and for 3MF choose which slicer it is for. Then choose a folder and a name.
 
 **What happens:**
 
 1. StowBench lists anything the chosen format cannot hold.
-2. It writes to a temporary file and checks that the file can be read back.
-3. Only then does it give the file its final name. If something goes wrong, any file already there is untouched.
+2. It writes to a temporary file in the same folder. Then it opens that file and checks that every triangle is where it should be.
+3. Only then does it give the file its final name. If something goes wrong, such as a full disk, any file already there is untouched and the temporary file is removed.
 
-The app suggests a new file name, so your original stays as it was. It replaces an existing file only after you confirm.
+The app suggests a new file name, so your original stays as it was, and it stays open. Hidden parts are saved too. It replaces an existing file only after you confirm.
 
-A 3MF keeps the shape, part names, positions and colors, but not the slicer's print settings. See [what StowBench keeps in a 3MF](file-formats.md#what-stowbench-keeps-in-a-3mf).
+A 3MF keeps the shape, part names, positions and colors *(colors are not built yet)*, but not the slicer's print settings. See [what StowBench keeps in a 3MF](file-formats.md#what-stowbench-keeps-in-a-3mf).
 
 ## Resize
 

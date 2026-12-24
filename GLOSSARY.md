@@ -12,6 +12,10 @@ _Avoid_: Project, scene, document
 One named object in a **Model** that can be shown, hidden and saved by itself.
 _Avoid_: Object, body, component, volume
 
+**Group**:
+**Parts** that a slicer moves together, so they stay in place beside each other. A **Part** can be alone in its **Group**.
+_Avoid_: Object, assembly
+
 **Loose Piece**:
 A section of a **Part** that does not touch the rest of it.
 _Avoid_: Shell, island, fragment

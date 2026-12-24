@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
-use stowbench_engine::{Bounds, Filament, open_file};
+use stowbench_engine::{Bounds, Format, Model, open_file, save_copy};
 
 use crate::text;
 use crate::viewport::ViewModel;
@@ -13,10 +13,11 @@ use crate::viewport::ViewModel;
 /// A model that is open, with what the panels and the 3D view need from it.
 pub struct OpenModel {
     pub file_name: String,
-    pub triangle_count: usize,
     pub bounds: Bounds,
-    pub palette: Vec<Filament>,
-    pub part_names: Vec<String>,
+    /// The folder the file is in.
+    pub folder: PathBuf,
+    /// Shared with the thread that saves it.
+    pub model: Arc<Model>,
     /// Whether each part is shown in the 3D view.
     pub visible: Vec<bool>,
     /// What the person should know about how the file was opened.
@@ -34,10 +35,19 @@ struct Opening {
     result: Receiver<Result<OpenModel, String>>,
 }
 
+struct Saving {
+    file_name: String,
+    result: Receiver<Result<(), String>>,
+    thread: JoinHandle<()>,
+}
+
 #[derive(Default)]
 pub struct Session {
     model: Option<OpenModel>,
     opening: Option<Opening>,
+    saving: Option<Saving>,
+    /// The name of the last copy, until the person closes the message.
+    saved: Option<String>,
     problem: Option<Problem>,
 }
 
@@ -51,6 +61,7 @@ impl Session {
         let file_name = file_name(&path);
         let (sender, result) = channel();
         self.problem = None;
+        self.saved = None;
         self.opening = Some(Opening {
             file_name: file_name.clone(),
             result,
@@ -65,8 +76,70 @@ impl Session {
         });
     }
 
-    /// Collects a finished result. Returns true if a new model is now open.
+    /// Starts saving a copy in the background. `on_done` works as it does for
+    /// [`Session::open`]. Does nothing if a copy is already being saved.
+    pub fn save(
+        &mut self,
+        path: PathBuf,
+        format: Format,
+        may_replace: bool,
+        on_done: impl FnOnce() + Send + 'static,
+    ) {
+        let Some(open) = &self.model else {
+            return;
+        };
+        if self.saving.is_some() {
+            return;
+        }
+        let model = Arc::clone(&open.model);
+        let (sender, result) = channel();
+        self.problem = None;
+        self.saved = None;
+        let file_name = file_name(&path);
+        let thread = thread::spawn(move || {
+            let _done = OnDrop(Some(on_done));
+            let sender = sender;
+            let result = save_copy(&model, &path, format, may_replace);
+            let _ = sender.send(result.map_err(|error| error.to_string()));
+        });
+        self.saving = Some(Saving {
+            file_name,
+            result,
+            thread,
+        });
+    }
+
+    /// Waits until a copy that is being saved is finished.
+    pub fn finish_saving(&mut self) {
+        if let Some(saving) = self.saving.take() {
+            let _ = saving.thread.join();
+        }
+    }
+
+    fn update_saving(&mut self) {
+        let Some(saving) = &self.saving else {
+            return;
+        };
+        let result = match saving.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(text::ERROR_SAVE_UNEXPECTED.to_owned()),
+        };
+        match result {
+            Ok(()) => self.saved = Some(saving.file_name.clone()),
+            Err(explanation) => {
+                self.problem = Some(Problem {
+                    title: text::could_not_save(&saving.file_name),
+                    explanation,
+                });
+            }
+        }
+        self.saving = None;
+    }
+
+    /// Collects finished results. Returns true if a new model is now open.
     pub fn update(&mut self) -> bool {
+        self.update_saving();
         let Some(opening) = &self.opening else {
             return false;
         };
@@ -100,6 +173,20 @@ impl Session {
     /// The name of the file being opened, if there is one.
     pub fn opening(&self) -> Option<&str> {
         self.opening.as_ref().map(|o| o.file_name.as_str())
+    }
+
+    /// The name of the copy being saved, if there is one.
+    pub fn saving(&self) -> Option<&str> {
+        self.saving.as_ref().map(|s| s.file_name.as_str())
+    }
+
+    /// The name of the copy that was just saved, if there is one.
+    pub fn saved(&self) -> Option<&str> {
+        self.saved.as_deref()
+    }
+
+    pub fn dismiss_saved(&mut self) {
+        self.saved = None;
     }
 
     pub fn problem(&self) -> Option<&Problem> {
@@ -136,13 +223,12 @@ fn prepare(path: &Path, file_name: String) -> Result<OpenModel, String> {
         .ok_or_else(|| text::ERROR_UNEXPECTED.to_owned())?;
     Ok(OpenModel {
         file_name,
-        triangle_count: model.triangle_count(),
+        folder: path.parent().unwrap_or(Path::new("")).to_owned(),
         bounds,
         view: Arc::new(ViewModel::new(&model, bounds)),
-        palette: model.palette,
         visible: vec![true; model.parts.len()],
-        part_names: model.parts.into_iter().map(|part| part.name).collect(),
         notes: opened.notes.iter().map(ToString::to_string).collect(),
+        model: Arc::new(model),
     })
 }
 
@@ -184,6 +270,47 @@ mod tests {
         assert!(open_and_wait(&mut session, file("next.stl", TRIANGLE)));
         assert!(session.problem().is_none());
         assert_eq!(session.model().unwrap().file_name, "next.stl");
+    }
+
+    fn save_and_wait(session: &mut Session, path: PathBuf, may_replace: bool) {
+        let (sender, done) = channel();
+        session.save(path, Format::Stl, may_replace, move || {
+            sender.send(()).unwrap();
+        });
+        assert!(session.saving().is_some());
+        done.recv().unwrap();
+        session.update();
+        assert!(session.saving().is_none());
+    }
+
+    #[test]
+    fn says_whether_a_copy_was_saved() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("source.stl", TRIANGLE)));
+        let target = file("target.stl", "precious");
+
+        save_and_wait(&mut session, target.clone(), false);
+        assert!(session.problem().unwrap().title.contains("target.stl"));
+        assert!(session.saved().is_none());
+        assert_eq!(fs::read(&target).unwrap(), b"precious");
+
+        save_and_wait(&mut session, target.clone(), true);
+        assert!(session.problem().is_none());
+        assert_eq!(session.saved(), Some("target.stl"));
+        // The open model is still the original.
+        assert_eq!(session.model().unwrap().file_name, "source.stl");
+        assert!(open_and_wait(&mut session, target));
+        assert!(session.saved().is_none());
+    }
+
+    #[test]
+    fn closing_waits_for_the_copy() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("closing.stl", TRIANGLE)));
+        let target = file("closing copy.stl", "old");
+        session.save(target.clone(), Format::Stl, true, || {});
+        session.finish_saving();
+        assert_eq!(fs::read(target).unwrap().len(), 134);
     }
 
     #[test]

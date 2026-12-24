@@ -5,6 +5,7 @@
 
 mod app;
 mod camera;
+mod save_window;
 mod session;
 mod text;
 mod viewport;
