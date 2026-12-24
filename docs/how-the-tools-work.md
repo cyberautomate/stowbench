@@ -1,0 +1,174 @@
+# How the tools work
+
+This page explains what each tool does and what happens inside it. The tools are planned, not built. Each section links to its ticket, which has the full list of what "finished" means.
+
+Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
+
+## A typical job
+
+1. Open a downloaded STL file.
+2. Look at the mesh check. Press **Repair** if it found problems.
+3. Set the height you want.
+4. Paint the parts that should be another color.
+5. Split the model by color and add connectors.
+6. Save the parts for your slicer.
+
+All of this happens on one open model. You don't save and reopen between tools.
+
+## What a 3D model is
+
+The files you download do not contain a solid object. They contain its skin: thousands of flat triangles joined at their edges. A slicer works out what is inside by checking which side of the skin each point is on.
+
+That is why holes matter. If the skin has a gap, there is no clear inside, and the print can fail. It is also why cutting a model takes work: cut through a skin and you have two open shells, so StowBench must add a new face to close each one.
+
+## Open and view
+
+*Tickets: [open STL](https://github.com/cyberautomate/stowbench/issues/11), [open OBJ and 3MF](https://github.com/cyberautomate/stowbench/issues/12), [show colors](https://github.com/cyberautomate/stowbench/issues/15), [large models](https://github.com/cyberautomate/stowbench/issues/19)*
+
+**What you do:** press Open, or drop a file on the window. Turn, pan and zoom with the mouse.
+
+The tools are listed on the left, the model is in the middle, and the options for the current tool are on the right. The app follows the Windows light or dark setting. Sizes are in millimetres, and you can switch to inches.
+
+**What happens:**
+
+1. StowBench reads the file and lists its parts.
+2. It joins triangles whose corners are in the same place. STL files store every triangle separately, so this step finds out which ones touch.
+3. It converts sizes to millimetres. STL files do not record a unit, so their numbers are treated as millimetres.
+4. It reads the colors, if there are any.
+5. It runs the mesh check in the background.
+
+**Large models:** the target is 2 million triangles, about a 100 MB STL file, on an ordinary laptop with built-in graphics and 8 GB of memory. A model that size should open in under 5 seconds and turn smoothly. Larger models still open, with a warning. *([Why this target](https://github.com/cyberautomate/stowbench/issues/9))*
+
+## Save a copy
+
+*Tickets: [save](https://github.com/cyberautomate/stowbench/issues/13), [save colors](https://github.com/cyberautomate/stowbench/issues/16)*
+
+**What you do:** choose a format, and for 3MF choose which slicer it is for.
+
+**What happens:**
+
+1. StowBench lists anything the chosen format cannot hold.
+2. It writes to a temporary file and checks that the file can be read back.
+3. Only then does it give the file its final name. If something goes wrong, any file already there is untouched.
+
+The app suggests a new file name, so your original stays as it was. It replaces an existing file only after you confirm.
+
+A 3MF keeps the shape, part names, positions and colors, but not the slicer's print settings. See [what StowBench keeps in a 3MF](file-formats.md#what-stowbench-keeps-in-a-3mf).
+
+## Resize
+
+*Ticket: [resize, with undo](https://github.com/cyberautomate/stowbench/issues/14)*
+
+**What you do:** type a percentage, or an exact width, depth or height.
+
+**What happens:** every point in the model moves by the same proportion. If you unlock the directions, each can change by itself. The new size is shown before you apply it.
+
+This tool also introduces undo and redo, which every other tool shares.
+
+## Mesh check
+
+*Ticket: [report mesh problems](https://github.com/cyberautomate/stowbench/issues/17)*
+
+**What you do:** nothing. It runs when you open a model. Click a problem to see where it is.
+
+| Problem | What it means | Why it matters |
+|---|---|---|
+| Hole | Triangles are missing | The slicer cannot tell inside from outside |
+| Flipped face | A triangle faces inward | Areas may print hollow or disappear |
+| Shared edge | More than two faces meet at one edge | It is unclear which faces belong together |
+| Empty face | A triangle has no area | It adds nothing, and can confuse other steps |
+| Loose piece | A section does not touch the rest | It may be intentional, or a speck that prints in mid-air |
+
+## Repair and Rebuild
+
+*Tickets: [repair](https://github.com/cyberautomate/stowbench/issues/20), [rebuild](https://github.com/cyberautomate/stowbench/issues/21)*
+
+**Repair** makes small, local fixes:
+
+1. Join corners that should meet.
+2. Remove empty faces.
+3. Turn flipped faces the right way.
+4. Close holes with new triangles, colored like the surface around them.
+
+Loose pieces stay unless you choose to remove them. The app then lists what it changed.
+
+**Rebuild** is for models too damaged for that. StowBench divides the space around the model into tiny cubes, decides which are inside, and wraps a new surface around them. The result is closed, but details smaller than a cube become softer. You choose the cube size.
+
+## Simplify
+
+*Ticket: [simplify](https://github.com/cyberautomate/stowbench/issues/22)*
+
+**What you do:** choose how many triangles to keep, or how far the surface may move.
+
+**What happens:** StowBench removes triangles where they matter least. A flat wall needs only a few, so flat areas go first and curved areas keep more. Lines between colors are protected.
+
+## Paint
+
+*Tickets: [palette and fill](https://github.com/cyberautomate/stowbench/issues/23), [brush](https://github.com/cyberautomate/stowbench/issues/24), [sharp edges and height](https://github.com/cyberautomate/stowbench/issues/25)*
+
+**What you do:** choose a filament from the palette, then choose a way to paint.
+
+| Way to paint | What it colors | Good for |
+|---|---|---|
+| Fill | The whole connected area of one color | Changing an area that is already painted |
+| Brush | Wherever you drag | Eyes, spots and corrections |
+| Sharp edges | Everything up to the next sharp bend | Letters, panels and buttons |
+| Height | Everything between two levels | Stripes, and printers that change filament by layer |
+
+**What happens:** paint is stored separately from the shape, so painting never changes the model's form.
+
+A flat wall may be only two large triangles. Paint can divide a triangle into smaller pieces, so a brush stroke has a smooth edge even there. Only the paint is divided. The triangles that make the shape stay the same. *([Why paint works this way](adr/0005-paint-can-divide-triangles.md))*
+
+## Cut
+
+*Ticket: [cut with a flat plane](https://github.com/cyberautomate/stowbench/issues/26)*
+
+**What you do:** move and tilt a see-through plane, then press Cut.
+
+**What happens:**
+
+1. Triangles that cross the plane are divided along it.
+2. The triangles are sorted into two parts, one for each side.
+3. Each part gets a flat cut face, which closes it.
+4. StowBench remembers that the two cut faces are partners, so that connectors line up later.
+
+The model must be closed first, so a model with problems is sent to Repair.
+
+## Split by color
+
+*Tickets: [prototype](https://github.com/cyberautomate/stowbench/issues/27), [split by color](https://github.com/cyberautomate/stowbench/issues/28)*
+
+**What you do:** click a color area, or split every color at once. You get one closed part per color to print separately and assemble. A printer that uses one color at a time can make a multicolor model this way.
+
+**What happens:** this is the hardest tool in the first release. Color is only on the skin, so nothing in the file says how deep it goes. StowBench has to invent the hidden face between two parts. Two methods are being considered:
+
+- **Through cut:** a smooth face is stretched across the outline of the color, a bit like a soap film across a wire loop. It divides the model into solid parts. This suits large areas such as a hat.
+- **Inlay:** the color is cut to a depth you set, and fits into a pocket. This suits logos, eyes and stripes.
+
+**Not decided yet:** [which method is the default](https://github.com/cyberautomate/stowbench/issues/7). A prototype will test both on difficult models first.
+
+## Connectors
+
+*Ticket: [add connectors](https://github.com/cyberautomate/stowbench/issues/29)*
+
+**What you do:** click a cut face, or let the app choose places with the most room.
+
+**What happens:** StowBench makes a socket in that face and another exactly opposite it in the partner face. It adds a peg as a separate part. The socket is slightly larger than the peg, because printed plastic is never perfectly exact. That extra space is the clearance. The right amount depends on your printer, so you can print a small test piece to find it.
+
+Pegs are loose, not built into a part. Parts are usually printed resting on the cut face, and a pin sticking out of it would get in the way. Pegs can be round, triangular or rectangular. The clearance starts at 0.2 mm on each side, a number that will be confirmed with test prints before release. *([Why loose pegs](https://github.com/cyberautomate/stowbench/issues/8))*
+
+## Fit to printer
+
+*Ticket: [split a large model to fit](https://github.com/cyberautomate/stowbench/issues/30)*
+
+**What you do:** choose your printer, or type its build space.
+
+**What happens:**
+
+1. The build space is reduced by a safety margin.
+2. StowBench suggests flat cuts so that each piece fits, using as few cuts as it can.
+3. You can move the cuts. The app warns you if a piece becomes too big.
+4. Partner faces are engraved with the same number, so you know what goes where.
+5. Connectors can be added in the same step.
+
+Printer sizes come with the app, because it never downloads anything.
