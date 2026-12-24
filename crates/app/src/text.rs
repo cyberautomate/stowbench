@@ -9,8 +9,8 @@ pub const TOOL_VIEW: &str = "View";
 
 pub const OPEN_BUTTON: &str = "Open file…";
 pub const OPEN_HINT: &str = "Ctrl+O";
-pub const FILE_TYPES: &str = "3D models (STL)";
-pub const EMPTY_TITLE: &str = "Drop an STL file here";
+pub const FILE_TYPES: &str = "3D models (STL, OBJ, 3MF)";
+pub const EMPTY_TITLE: &str = "Drop an STL, OBJ or 3MF file here";
 pub const EMPTY_BODY: &str = "or choose one from your computer";
 pub const DROP_NOW: &str = "Drop the file to open it";
 
@@ -21,7 +21,9 @@ pub const WIDTH: &str = "Width (X)";
 pub const DEPTH: &str = "Depth (Y)";
 pub const HEIGHT: &str = "Height (Z)";
 pub const TRIANGLES: &str = "Triangles";
-pub const UNIT_NOTE: &str = "STL files don't record a unit, so sizes are read as millimetres.";
+pub const PARTS: &str = "Parts";
+pub const SHOW_ALL: &str = "Show all";
+pub const HIDE_ALL: &str = "Hide all";
 
 pub const VIEW: &str = "View";
 pub const FIT_BUTTON: &str = "Fit to window";

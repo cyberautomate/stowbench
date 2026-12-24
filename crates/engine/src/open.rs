@@ -1,9 +1,54 @@
 use std::fmt;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
-use crate::model::{Model, Part};
-use crate::stl;
+use crate::model::{Model, Part, Placement};
+use crate::{obj, stl, threemf};
+
+/// The ends of the file names that StowBench can open.
+pub const OPENS: [&str; 3] = ["stl", "obj", "3mf"];
+
+/// A model, and what is worth knowing about how it was opened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opened {
+    pub model: Model,
+    pub notes: Vec<Note>,
+}
+
+/// Something about an opened file that the person should know.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Note {
+    /// The type of file does not record a unit, so millimetres were assumed.
+    NoUnit,
+    /// Shapes that only guide the slicer, and are not printed, were left out.
+    HelpersLeftOut(usize),
+    /// The file says it needs a feature that StowBench does not know.
+    UnknownFeature,
+}
+
+impl fmt::Display for Note {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoUnit => write!(
+                f,
+                "This type of file doesn't record a unit, so sizes are read as millimetres."
+            ),
+            Self::HelpersLeftOut(1) => write!(
+                f,
+                "1 shape that only guides the slicer, such as a support blocker, is not shown."
+            ),
+            Self::HelpersLeftOut(count) => write!(
+                f,
+                "{count} shapes that only guide the slicer, such as support blockers, are not shown."
+            ),
+            Self::UnknownFeature => write!(
+                f,
+                "This file uses a feature that StowBench doesn't know. The model may be incomplete."
+            ),
+        }
+    }
+}
 
 /// Why a file could not be opened.
 ///
@@ -21,16 +66,26 @@ pub enum OpenError {
     CutShort { expected: usize, found: usize },
     /// A text file stops before it says it is finished.
     Unfinished,
-    /// The file is named as an STL but does not look like one inside.
-    NotStl,
-    /// A line in a text STL does not make sense.
+    /// The contents do not match the type in the file name.
+    WrongType,
+    /// A line in a text file does not make sense.
     BadLine { line: usize },
     /// A corner has a position that is not a normal number.
     BadPosition { triangle: usize },
     /// The file is valid but has no triangles.
     NoTriangles,
-    /// There are more triangles than StowBench can hold.
+    /// All of its shapes use a feature StowBench does not know.
+    OnlyUnknownFeatures,
+    /// There are more triangles or parts than StowBench can hold.
     TooLarge,
+    /// A 3MF is damaged. Holds the name of the piece inside it that is wrong.
+    DamagedPiece(String),
+    /// A 3MF refers to a piece that is not in it.
+    MissingPiece(String),
+    /// A 3MF is locked with a password.
+    Locked,
+    /// A 3MF would unpack to an unreasonable size.
+    Suspicious,
 }
 
 impl fmt::Display for OpenError {
@@ -55,7 +110,7 @@ impl fmt::Display for OpenError {
             },
             Self::UnsupportedType => write!(
                 f,
-                "StowBench can't open this type of file yet. For now it opens STL files."
+                "StowBench can't open this type of file. It opens STL, OBJ and 3MF files."
             ),
             Self::Empty => write!(
                 f,
@@ -69,13 +124,13 @@ impl fmt::Display for OpenError {
                 f,
                 "The file is incomplete. It stops before the end of the model. Try downloading or exporting it again."
             ),
-            Self::NotStl => write!(
+            Self::WrongType => write!(
                 f,
-                "The name ends in .stl, but the contents are not an STL model. Try downloading or exporting it again."
+                "The contents don't match the type in the file name. Try downloading or exporting it again."
             ),
             Self::BadLine { line } => write!(
                 f,
-                "The file is damaged. Line {line} is not what an STL file should have there. Try downloading or exporting it again."
+                "The file is damaged. Line {line} is not what this type of file should have there. Try downloading or exporting it again."
             ),
             Self::BadPosition { triangle } => write!(
                 f,
@@ -85,7 +140,27 @@ impl fmt::Display for OpenError {
                 f,
                 "The file has no shape in it. Check that something was selected when it was exported."
             ),
-            Self::TooLarge => write!(f, "The model has too many triangles for StowBench to open."),
+            Self::OnlyUnknownFeatures => write!(
+                f,
+                "The model is made with a 3MF feature that StowBench doesn't know. Try exporting it as an STL file."
+            ),
+            Self::TooLarge => write!(f, "The model is too large for StowBench to open."),
+            Self::DamagedPiece(name) => write!(
+                f,
+                "The file is damaged. The piece called {name} inside it can't be read. Try downloading or exporting it again."
+            ),
+            Self::MissingPiece(name) => write!(
+                f,
+                "The file is incomplete. The piece called {name} should be inside it, but is not there. Try downloading or exporting it again."
+            ),
+            Self::Locked => write!(
+                f,
+                "The file is locked with a password. Save a copy without a password, and open that."
+            ),
+            Self::Suspicious => write!(
+                f,
+                "The file would unpack to an unreasonable size. It may be damaged, or made to cause harm, so StowBench stopped."
+            ),
         }
     }
 }
@@ -100,21 +175,73 @@ impl std::error::Error for OpenError {
 }
 
 /// Opens a model file. The type is chosen by the end of the file name.
-pub fn open_file(path: &Path) -> Result<Model, OpenError> {
-    let is_stl = path
+pub fn open_file(path: &Path) -> Result<Opened, OpenError> {
+    let extension = path
         .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("stl"));
-    if !is_stl {
-        return Err(OpenError::UnsupportedType);
-    }
-
-    let bytes = std::fs::read(path).map_err(OpenError::Unreadable)?;
-    let mesh = stl::read(&bytes)?;
+        .map(|extension| extension.to_ascii_lowercase());
     let name = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok(Model {
-        parts: vec![Part { name, mesh }],
-    })
+
+    let mut opened = match extension.as_ref().and_then(|extension| extension.to_str()) {
+        Some("stl") => {
+            let bytes = std::fs::read(path).map_err(OpenError::Unreadable)?;
+            let part = Part {
+                name: name.clone(),
+                mesh: Arc::new(stl::read(&bytes)?),
+                placement: Placement::IDENTITY,
+            };
+            Opened {
+                model: Model { parts: vec![part] },
+                notes: vec![Note::NoUnit],
+            }
+        }
+        Some("obj") => {
+            let bytes = std::fs::read(path).map_err(OpenError::Unreadable)?;
+            Opened {
+                model: obj::read(&bytes)?,
+                notes: vec![Note::NoUnit],
+            }
+        }
+        Some("3mf") => {
+            let file = std::fs::File::open(path).map_err(OpenError::Unreadable)?;
+            threemf::read(file)?
+        }
+        _ => return Err(OpenError::UnsupportedType),
+    };
+
+    if opened.model.triangle_count() == 0 {
+        return Err(if opened.notes.contains(&Note::UnknownFeature) {
+            OpenError::OnlyUnknownFeatures
+        } else {
+            OpenError::NoTriangles
+        });
+    }
+    name_parts(&mut opened.model.parts, &name);
+    Ok(opened)
+}
+
+/// Gives every part a name of its own. Parts without one are named after the
+/// file, and repeated names are numbered.
+fn name_parts(parts: &mut [Part], file_name: &str) {
+    let mut used = std::collections::HashMap::<String, usize>::new();
+    let mut taken: std::collections::HashSet<String> =
+        parts.iter().map(|part| part.name.clone()).collect();
+    for part in parts {
+        if part.name.trim().is_empty() {
+            part.name = file_name.to_owned();
+        }
+        let base = part.name.clone();
+        let count = used.entry(base.clone()).or_insert(0);
+        *count += 1;
+        while *count > 1 {
+            let numbered = format!("{base} ({count})");
+            if taken.insert(numbered.clone()) {
+                part.name = numbered;
+                break;
+            }
+            *count += 1;
+        }
+    }
 }

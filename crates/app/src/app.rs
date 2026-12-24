@@ -7,9 +7,10 @@ use eframe::egui::{
     self, Align2, Key, KeyboardShortcut, Modifiers, PointerButton, RichText, Sense,
 };
 use glam::Vec2;
+use stowbench_engine::OPENS;
 
 use crate::camera::Camera;
-use crate::session::Session;
+use crate::session::{OpenModel, Session};
 use crate::{text, viewport};
 
 const OPEN_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -47,7 +48,7 @@ impl StowBench {
 
     fn choose_file(&mut self, context: &egui::Context, frame: &eframe::Frame) {
         let chosen = rfd::FileDialog::new()
-            .add_filter(text::FILE_TYPES, &["stl"])
+            .add_filter(text::FILE_TYPES, &OPENS)
             .set_parent(frame)
             .pick_file();
         if let Some(path) = chosen {
@@ -74,7 +75,7 @@ impl StowBench {
     fn details(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         ui.heading(text::MODEL);
-        let Some(model) = self.session.model() else {
+        let Some(model) = self.session.model_mut() else {
             ui.label(text::NO_MODEL);
             return;
         };
@@ -93,8 +94,14 @@ impl StowBench {
                 (text::TRIANGLES, &text::count(model.triangle_count)),
             ],
         );
-        ui.add_space(4.0);
-        ui.label(RichText::new(text::UNIT_NOTE).small());
+        for note in &model.notes {
+            ui.add_space(4.0);
+            ui.label(RichText::new(note).small());
+        }
+        if model.part_names.len() > 1 {
+            ui.add_space(16.0);
+            part_list(ui, model);
+        }
 
         ui.add_space(16.0);
         ui.heading(text::VIEW);
@@ -114,7 +121,8 @@ impl StowBench {
         let rect = ui.available_rect_before_wrap();
         let mut choose = false;
         if let Some(model) = self.session.model() {
-            let mesh = Arc::clone(&model.view_mesh);
+            let view = Arc::clone(&model.view);
+            let visible = model.visible.clone();
             let response = ui.allocate_rect(rect, Sense::click_and_drag());
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Canvas, true, text::VIEW_LABEL)
@@ -123,7 +131,8 @@ impl StowBench {
             if rect.width() >= 1.0 && rect.height() >= 1.0 {
                 ui.painter().add(viewport::picture(
                     rect,
-                    mesh,
+                    view,
+                    &visible,
                     self.camera.view(),
                     self.camera.projection(rect.width() / rect.height()),
                 ));
@@ -302,6 +311,36 @@ fn pairs(ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]) {
             ui.end_row();
         }
     });
+}
+
+/// Every part, with a box to show or hide it.
+fn part_list(ui: &mut egui::Ui, model: &mut OpenModel) {
+    ui.horizontal(|ui| {
+        ui.heading(text::PARTS);
+        ui.label(text::count(model.part_names.len()));
+    });
+    ui.horizontal(|ui| {
+        if ui.button(text::SHOW_ALL).clicked() {
+            model.visible.fill(true);
+        }
+        if ui.button(text::HIDE_ALL).clicked() {
+            model.visible.fill(false);
+        }
+    });
+    let row = ui.spacing().interact_size.y;
+    // Only the rows that can be seen are drawn, so long lists stay fast.
+    egui::ScrollArea::vertical()
+        .id_salt("parts")
+        .max_height(row * 9.0)
+        .auto_shrink([false, true])
+        .show_rows(ui, row, model.part_names.len(), |ui, rows| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            for index in rows {
+                let name = &model.part_names[index];
+                ui.checkbox(&mut model.visible[index], name)
+                    .on_hover_text(name);
+            }
+        });
 }
 
 /// A box over the top of the 3D view.
