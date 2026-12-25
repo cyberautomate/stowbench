@@ -15,7 +15,7 @@ use crate::resize::ResizeTool;
 use crate::save_window::{Answer, SaveWindow};
 use crate::session::{OpenModel, Session};
 use crate::settings::{Settings, Unit};
-use crate::{text, viewport};
+use crate::{about, crash, text, viewport};
 
 const OPEN_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
@@ -41,6 +41,10 @@ pub struct StowBench {
     session: Session,
     camera: Camera,
     save_window: Option<SaveWindow>,
+    is_about_open: bool,
+    /// The report of a fault that did not stop the app.
+    crash: Option<PathBuf>,
+    is_crash_test: bool,
 }
 
 /// What the person asked for by pressing a button or a key.
@@ -57,12 +61,18 @@ impl StowBench {
     pub fn new(
         context: &eframe::CreationContext<'_>,
         file: Option<PathBuf>,
+        is_crash_test: bool,
     ) -> Result<Self, String> {
         let graphics = context
             .wgpu_render_state
             .as_ref()
             .ok_or(text::ERROR_START)?;
         viewport::install(graphics);
+        let card = graphics.adapter.get_info();
+        crash::note_graphics(format!(
+            "{}, {}, driver {} {}",
+            card.name, card.backend, card.driver, card.driver_info
+        ));
 
         let settings = Settings::load(context.storage);
         context.egui_ctx.set_theme(settings.theme);
@@ -74,6 +84,9 @@ impl StowBench {
             session: Session::default(),
             camera: Camera::fitting(1.0),
             save_window: None,
+            is_about_open: false,
+            crash: None,
+            is_crash_test,
         };
         if let Some(file) = file {
             app.open(&context.egui_ctx, file);
@@ -189,6 +202,10 @@ impl StowBench {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(8.0);
             // From the bottom up, so the last comes first.
+            if ui.button(text::ABOUT).clicked() {
+                self.is_about_open = true;
+            }
+            ui.add_space(4.0);
             self.settings(ui);
         });
     }
@@ -386,6 +403,26 @@ impl StowBench {
                 self.session.dismiss_problem();
             }
         }
+        if let Some(report) = &self.crash {
+            let mut dismiss = false;
+            message(ui, "crash", rect, |ui| {
+                ui.label(RichText::new(text::CRASH_TITLE).heading());
+                ui.label(text::CRASH_STAYS);
+                ui.label(text::crash_report(report));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button(text::CRASH_FOLDER).clicked()
+                        && let Some(folder) = report.parent()
+                    {
+                        about::show_folder(folder);
+                    }
+                    dismiss = ui.button(text::DISMISS).clicked();
+                });
+            });
+            if dismiss {
+                self.crash = None;
+            }
+        }
         if ui.input(|input| !input.raw.hovered_files.is_empty()) {
             let painter = ui.painter();
             painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(160));
@@ -475,6 +512,14 @@ impl StowBench {
 impl eframe::App for StowBench {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let context = ui.ctx().clone();
+        if let Some(report) = crash::take_latest() {
+            self.crash = Some(report);
+        }
+        if self.is_crash_test && self.session.opening().is_none() {
+            // The name stands for anything that must not be in the report.
+            let name = self.session.model().map(|model| &model.file_name);
+            panic!("this is a test, with {name:?} open");
+        }
         if self.session.update()
             && let Some(model) = self.session.model_mut()
         {
@@ -535,6 +580,10 @@ impl eframe::App for StowBench {
         } else if let Some(change) = asked.change {
             // The panel has checked that this will work.
             self.edit(&context, |model| model.apply(change).is_ok());
+        }
+
+        if self.is_about_open {
+            self.is_about_open = about::show(&context);
         }
 
         if let Some(mut window) = self.save_window.take()

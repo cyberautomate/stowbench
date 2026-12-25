@@ -1,0 +1,60 @@
+//! The About window, and the only two things that open another program.
+
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Command;
+
+use eframe::egui;
+
+use crate::text;
+
+/// Returns false if the person closed the window.
+pub fn show(context: &egui::Context) -> bool {
+    let mut is_open = true;
+    let window = egui::Modal::new(egui::Id::unique("about")).show(context, |ui| {
+        ui.set_width(400.0);
+        ui.heading(text::version());
+        ui.add_space(8.0);
+        ui.label(text::ABOUT_LICENSE);
+        ui.add_space(4.0);
+        ui.label(text::ABOUT_OFFLINE);
+        ui.add_space(8.0);
+        if ui
+            .button(text::ABOUT_PROJECT)
+            .on_hover_text(text::opens_in_browser(env!("CARGO_PKG_REPOSITORY")))
+            .clicked()
+        {
+            open(OsStr::new(env!("CARGO_PKG_REPOSITORY")));
+        }
+        let folder = eframe::storage_dir(text::APP_NAME).filter(|folder| folder.exists());
+        if let Some(folder) = folder
+            && ui
+                .button(text::ABOUT_FOLDER)
+                .on_hover_text(folder.display().to_string())
+                .clicked()
+        {
+            show_folder(&folder);
+        }
+        ui.add_space(12.0);
+        if ui.button(text::DISMISS).clicked() {
+            is_open = false;
+        }
+    });
+    is_open && !window.should_close()
+}
+
+pub fn show_folder(folder: &Path) {
+    open(folder.as_os_str());
+}
+
+/// Hands an address or a folder to the system, which opens it in the browser or
+/// file manager. Only call this for something the person clicked.
+fn open(target: &OsStr) {
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    };
+    // There is nothing useful to do if it fails.
+    let _ = Command::new(opener).arg(target).spawn();
+}
