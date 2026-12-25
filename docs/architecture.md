@@ -1,6 +1,6 @@
 # Architecture
 
-This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens, resizes and saves STL, OBJ and 3MF files, with undo and redo, and the app shows them. It reads, shows and saves paint, but can't change it yet.
+This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens, checks, resizes and saves STL, OBJ and 3MF files, with undo and redo, and the app shows them. It reads, shows and saves paint, but can't change it yet.
 
 ## The two halves
 
@@ -24,7 +24,7 @@ They are separate so that every tool can be tested without a window. It also mea
 
 In the source code, the engine is `crates/engine` and the app is `crates/app`.
 
-The app opens files on a background thread, so the window never freezes. The graphics card works out how each triangle faces, so only points and triangles are sent to it. To draw paint, the app puts the triangles with the same filament together and draws each group in its color. Copies of the same shape share one mesh, in memory and on the graphics card.
+The app opens files and runs the mesh check on background threads, so the window never freezes. The check looks at one mesh at a time, wherever its parts are placed. Its result is kept for as long as that mesh is in the undo history, so nothing is checked twice. The graphics card works out how each triangle faces, so only points and triangles are sent to it. To draw paint, the app puts the triangles with the same filament together and draws each group in its color. Copies of the same shape share one mesh, in memory and on the graphics card.
 
 ## What a model looks like in memory
 

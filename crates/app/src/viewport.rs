@@ -27,6 +27,16 @@ pub struct ViewModel {
     colors: Vec<[f32; 4]>,
 }
 
+/// A spot on one part that is made to stand out.
+pub struct Mark {
+    pub part: usize,
+    /// Drawn as a surface. Each is three points of the part's mesh.
+    pub triangles: Vec<[u32; 3]>,
+    /// Drawn over the picture. The ends are positions in the part's mesh.
+    pub lines: Vec<[[f32; 3]; 2]>,
+    pub middle: [f32; 3],
+}
+
 struct ViewMesh {
     /// What this was made from.
     source: (Arc<Mesh>, Option<Arc<Paint>>),
@@ -173,10 +183,18 @@ struct PartUniform {
 /// What stays on the graphics card between frames.
 struct Renderer {
     pipeline: wgpu::RenderPipeline,
+    /// For the part of a mark that is behind something, and the rest of it.
+    mark_pipelines: [wgpu::RenderPipeline; 2],
     layout: wgpu::BindGroupLayout,
     /// Every uniform must start at a multiple of this.
     alignment: usize,
     uploaded: Option<Uploaded>,
+    mark: Option<UploadedMark>,
+}
+
+struct UploadedMark {
+    source: Arc<Mark>,
+    triangles: Vec<(wgpu::Buffer, u32)>,
 }
 
 struct Uploaded {
@@ -225,48 +243,59 @@ pub fn install(state: &egui_wgpu::RenderState) {
         bind_group_layouts: &[Some(&layout), Some(&layout)],
         immediate_size: 0,
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("model"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vertex"),
-            compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<[f32; 3]>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-            })],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: egui_wgpu::depth_format_from_bits(DEPTH_BITS, 0).map(|format| {
-            wgpu::DepthStencilState {
-                format,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }
-        }),
-        multisample: wgpu::MultisampleState {
-            count: SAMPLES.into(),
-            ..Default::default()
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fragment"),
-            compilation_options: Default::default(),
-            targets: &[Some(state.target_format.into())],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
+    let pipeline = |fragment, compare, is_mark: bool| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("model"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vertex"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<[f32; 3]>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: egui_wgpu::depth_format_from_bits(DEPTH_BITS, 0).map(|format| {
+                wgpu::DepthStencilState {
+                    format,
+                    depth_write_enabled: Some(!is_mark),
+                    depth_compare: Some(compare),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES.into(),
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fragment),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: state.target_format,
+                    blend: is_mark.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
     let alignment = device.limits().min_uniform_buffer_offset_alignment as usize;
     state.renderer.write().callback_resources.insert(Renderer {
-        pipeline,
+        pipeline: pipeline("fragment", wgpu::CompareFunction::Less, false),
+        mark_pipelines: [
+            pipeline("mark_behind", wgpu::CompareFunction::Greater, true),
+            pipeline("mark", wgpu::CompareFunction::LessEqual, true),
+        ],
         layout,
         alignment,
         uploaded: None,
+        mark: None,
     });
 }
 
@@ -276,6 +305,7 @@ pub fn picture(
     rect: egui::Rect,
     model: Arc<ViewModel>,
     visible: &[bool],
+    mark: Option<&Arc<Mark>>,
     to_camera: Mat4,
     to_screen: Mat4,
 ) -> egui::PaintCallback {
@@ -284,6 +314,7 @@ pub fn picture(
         Picture {
             model,
             visible: visible.to_vec(),
+            mark: mark.cloned(),
             to_camera,
             to_screen,
         },
@@ -293,6 +324,7 @@ pub fn picture(
 struct Picture {
     model: Arc<ViewModel>,
     visible: Vec<bool>,
+    mark: Option<Arc<Mark>>,
     to_camera: Mat4,
     to_screen: Mat4,
 }
@@ -327,6 +359,15 @@ impl CallbackTrait for Picture {
                 queue,
             ));
         }
+        let known = renderer.mark.take();
+        renderer.mark = self.mark.as_ref().map(|mark| {
+            known
+                .filter(|known| Arc::ptr_eq(&known.source, mark))
+                .unwrap_or_else(|| UploadedMark {
+                    source: Arc::clone(mark),
+                    triangles: upload_triangles(device, &mark.triangles),
+                })
+        });
         if let Some(uploaded) = &renderer.uploaded {
             let parts = self.model.parts.iter().map(|part| PartUniform {
                 to_camera: self.to_camera * part.to_model,
@@ -362,6 +403,27 @@ impl CallbackTrait for Picture {
             for (filament, triangles, corners) in &mesh.triangles {
                 let color = color_index(filament.or(part.filament));
                 uploaded.colors.select(pass, 1, color);
+                pass.set_index_buffer(triangles.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..*corners, 0, 0..1);
+            }
+        }
+        let Some(mark) = &renderer.mark else {
+            return;
+        };
+        let index = mark.source.part;
+        let Some(part) = self.model.parts.get(index) else {
+            return;
+        };
+        if self.visible.get(index) != Some(&true) {
+            return;
+        }
+        let points = &uploaded.meshes[part.mesh].points;
+        for pipeline in &renderer.mark_pipelines {
+            pass.set_pipeline(pipeline);
+            uploaded.parts.select(pass, 0, index);
+            uploaded.colors.select(pass, 1, 0);
+            pass.set_vertex_buffer(0, points.slice(..));
+            for (triangles, corners) in &mark.triangles {
                 pass.set_index_buffer(triangles.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..*corners, 0, 0..1);
             }
@@ -462,13 +524,6 @@ impl Uploaded {
 
 impl UploadedMesh {
     fn new(device: &wgpu::Device, mesh: &ViewMesh) -> Self {
-        let buffer = |label, contents, usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
-        };
         let groups: Vec<(_, &[[u32; 3]])> = match &mesh.triangles {
             ViewTriangles::Unpainted => vec![(None, mesh.source.0.triangles())],
             ViewTriangles::Painted(groups) => groups
@@ -476,23 +531,37 @@ impl UploadedMesh {
                 .map(|(filament, triangles)| (*filament, triangles.as_slice()))
                 .collect(),
         };
-        let largest = device.limits().max_buffer_size as usize / size_of::<[u32; 3]>();
         Self {
-            points: buffer(
-                "points",
-                bytemuck::cast_slice(&mesh.points),
-                wgpu::BufferUsages::VERTEX,
-            ),
+            points: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("points"),
+                contents: bytemuck::cast_slice(&mesh.points),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
             triangles: groups
                 .into_iter()
                 .flat_map(|(filament, triangles)| {
-                    triangles.chunks(largest).map(move |chunk| {
-                        let bytes = bytemuck::cast_slice(chunk);
-                        let triangles = buffer("triangles", bytes, wgpu::BufferUsages::INDEX);
-                        (filament, triangles, (chunk.len() * 3) as u32)
-                    })
+                    upload_triangles(device, triangles)
+                        .into_iter()
+                        .map(move |(buffer, corners)| (filament, buffer, corners))
                 })
                 .collect(),
         }
     }
+}
+
+/// Returns each buffer with the number of corners in it. Very long lists need
+/// more than one.
+fn upload_triangles(device: &wgpu::Device, triangles: &[[u32; 3]]) -> Vec<(wgpu::Buffer, u32)> {
+    let largest = device.limits().max_buffer_size as usize / size_of::<[u32; 3]>();
+    triangles
+        .chunks(largest)
+        .map(|chunk| {
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("triangles"),
+                contents: bytemuck::cast_slice(chunk),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+            (buffer, (chunk.len() * 3) as u32)
+        })
+        .collect()
 }

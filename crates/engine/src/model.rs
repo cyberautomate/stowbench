@@ -263,7 +263,7 @@ impl Mesh {
 }
 
 impl Bounds {
-    fn around(points: impl Iterator<Item = [f32; 3]>) -> Option<Self> {
+    pub(crate) fn around(points: impl Iterator<Item = [f32; 3]>) -> Option<Self> {
         points
             .map(|point| Self {
                 min: point,

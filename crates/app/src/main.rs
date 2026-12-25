@@ -5,6 +5,7 @@
 
 mod app;
 mod camera;
+mod check_panel;
 mod resize;
 mod save_window;
 mod session;

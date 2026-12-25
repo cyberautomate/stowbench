@@ -1,6 +1,6 @@
 # How the tools work
 
-This page explains what each tool does and what happens inside it. So far, opening, viewing, resizing and saving are built, with undo and redo. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
+This page explains what each tool does and what happens inside it. So far, opening, viewing, checking, resizing and saving are built, with undo and redo. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
 
 Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
 
@@ -35,7 +35,7 @@ The tools are listed on the left, the model is in the middle, and the options fo
 2. It joins triangles whose corners are in the same place. STL files store every triangle separately, so this step finds out which ones touch.
 3. It converts sizes to millimetres. STL and OBJ files do not record a unit, so their numbers are treated as millimetres, and the app says so.
 4. It reads the filament list and the colors from a 3MF, if there are any.
-5. It runs the mesh check in the background. *(Not built yet)*
+5. It runs the [mesh check](#mesh-check) in the background.
 
 **Parts without a name** are named after the file. If two parts have the same name, the second becomes "name (2)".
 
@@ -106,7 +106,9 @@ Every other tool will use the same list.
 
 *Ticket: [report mesh problems](https://github.com/cyberautomate/stowbench/issues/17)*
 
-**What you do:** nothing. It runs when you open a model. Click a problem to see where it is.
+**What you do:** nothing. It runs when you open a model, and you can keep working while it does. The result is on the right. It says **Ready to print** or **May not print correctly**, and lists what was found.
+
+Click a problem to see where it is. The view moves there, and the spot is marked in pink, also if something is in front of it. If there are more places, **Previous** and **Next** go through them. Click the problem again to remove the mark. To try it, open `samples/problems.stl`, which has one of each.
 
 | Problem | What it means | Why it matters |
 |---|---|---|
@@ -115,6 +117,18 @@ Every other tool will use the same list.
 | Shared edge | More than two faces meet at one edge | It is unclear which faces belong together |
 | Empty face | A triangle has no area | It adds nothing, and can confuse other steps |
 | Loose piece | A section does not touch the rest | It may be intentional, or a speck that prints in mid-air |
+
+A model with only empty faces or loose pieces is still **Ready to print**, because they rarely spoil a print.
+
+**What happens:**
+
+1. StowBench finds out which triangles touch. Corners in the same place count as one. So do the two sides of a gap narrower than a hundred-thousandth of the part's size, which is about a thousandth of a millimetre for a 10 cm model. Many programs leave gaps like that when they round numbers, and no printer can show them.
+2. It looks at every edge. In a closed skin, each edge has exactly two triangles. An edge with one is the rim of a hole, and an edge with more than two is a shared edge. The app follows each rim around to count the holes.
+3. It goes from each triangle to its neighbours, and notes which of them face the other way. The ones that face inward are flipped. If the skin around a hollow space faces the hollow, that is correct, so it is not reported.
+4. It lists triangles with no area.
+5. It counts the pieces that don't touch each other, not even at a corner. The largest is the main one and the others are loose. Hollow spaces don't count as pieces.
+
+**What it can't tell you:** it doesn't notice walls that are too thin, or pieces that pass through each other. Slicers usually handle the second one well.
 
 ## Repair and Rebuild
 

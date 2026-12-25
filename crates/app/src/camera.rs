@@ -46,6 +46,25 @@ impl Camera {
         self.radius = radius;
     }
 
+    /// Moves to one spot. `facing` is the side to see it from, or zero to keep
+    /// the current one.
+    pub fn focus(&mut self, spot: Vec3, radius: f32, facing: Vec3) {
+        self.target = spot.clamp_length_max(self.radius * 3.0);
+        // Keep enough of the model in view to see where the spot is.
+        let shown = (radius * 2.0).clamp(self.radius * 0.45, self.radius);
+        self.distance = shown / (FIELD_OF_VIEW / 2.0).sin() * 1.1;
+        if let Some(facing) = facing.try_normalize() {
+            // A little from the side and from above, because a surface that is
+            // seen straight on looks flat.
+            let pitch = facing.z.clamp(-1.0, 1.0).asin() + 0.3;
+            self.pitch = pitch.clamp(-MAX_PITCH, 65.0_f32.to_radians());
+            // Straight up or down, any turn will do.
+            if facing.truncate().length() > 0.01 {
+                self.yaw = facing.y.atan2(facing.x) + 0.4;
+            }
+        }
+    }
+
     /// Turns the model. One unit is one radian.
     pub fn turn(&mut self, by: Vec2) {
         self.yaw = (self.yaw - by.x) % std::f32::consts::TAU;
@@ -158,6 +177,20 @@ mod tests {
         camera.rescale(50.0);
         let after = on_screen(&camera, 1.5, point * 5.0);
         assert!((after - before).length() < 1e-3, "{before} {after}");
+    }
+
+    #[test]
+    fn focus_shows_a_spot_from_the_side_it_faces() {
+        for facing in [Vec3::X, -Vec3::Y, Vec3::Z, -Vec3::Z, Vec3::ONE] {
+            let mut camera = Camera::fitting(10.0);
+            let spot = Vec3::new(3.0, 4.0, 5.0);
+            camera.focus(spot, 0.1, facing);
+            let middle = on_screen(&camera, 1.5, spot);
+            assert!(middle.truncate().length() < 1e-3, "{middle}");
+            // What sticks out of the surface is nearer to the camera.
+            let above = on_screen(&camera, 1.5, spot + facing * 0.1);
+            assert!(above.z < middle.z, "{facing}");
+        }
     }
 
     #[test]
