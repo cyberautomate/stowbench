@@ -27,6 +27,8 @@ pub struct OpenModel {
     /// The folder the file is in.
     pub folder: PathBuf,
     pub history: History,
+    /// The model as it is in a file: the one that was opened, or the last copy.
+    in_file: Arc<Model>,
     /// Whether each part is shown in the 3D view.
     pub visible: Vec<bool>,
     /// What the person should know about how the file was opened.
@@ -87,6 +89,11 @@ impl Spot {
 impl OpenModel {
     pub fn model(&self) -> &Arc<Model> {
         self.history.model()
+    }
+
+    /// True if closing the model would lose something.
+    pub fn is_changed(&self) -> bool {
+        !Arc::ptr_eq(self.model(), &self.in_file)
     }
 
     pub fn apply(&mut self, command: Command) -> Result<(), EditError> {
@@ -253,6 +260,8 @@ impl Drop for Opening {
 
 struct Saving {
     file_name: String,
+    /// What is being saved. `None` if another file was opened since.
+    model: Option<Arc<Model>>,
     progress: Progress,
     result: Receiver<Result<(), SaveError>>,
     thread: JoinHandle<()>,
@@ -317,6 +326,7 @@ impl Session {
         let file_name = file_name(&path);
         let progress = Progress::default();
         let shown = progress.clone();
+        let saved = Arc::clone(&model);
         let thread = thread::spawn(move || {
             let _done = OnDrop(Some(on_done));
             let sender = sender;
@@ -330,6 +340,7 @@ impl Session {
         });
         self.saving = Some(Saving {
             file_name,
+            model: Some(saved),
             progress: shown,
             result,
             thread,
@@ -344,7 +355,7 @@ impl Session {
     }
 
     fn update_saving(&mut self) {
-        let Some(saving) = &self.saving else {
+        let Some(saving) = &mut self.saving else {
             return;
         };
         let result = match saving.result.try_recv() {
@@ -360,7 +371,12 @@ impl Session {
             }
         };
         match result {
-            Ok(()) => self.saved = Some(saving.file_name.clone()),
+            Ok(()) => {
+                self.saved = Some(saving.file_name.clone());
+                if let (Some(open), Some(saved)) = (&mut self.model, saving.model.take()) {
+                    open.in_file = saved;
+                }
+            }
             Err(SaveError::Cancelled) => {}
             Err(error) => {
                 self.problem = Some(Problem {
@@ -391,6 +407,9 @@ impl Session {
         match result {
             Ok(model) => {
                 self.model = Some(model);
+                if let Some(saving) = &mut self.saving {
+                    saving.model = None;
+                }
                 true
             }
             Err(explanation) => {
@@ -469,6 +488,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
         .bounds()
         .ok_or_else(|| text::ERROR_UNEXPECTED.to_owned())?;
     let view = ViewModel::new(&model, bounds, None);
+
     if !viewport::can_show(&view) {
         return Err(text::ERROR_GRAPHICS_LIMIT.to_owned());
     }
@@ -480,14 +500,17 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
             .saturating_mul(BYTES_FOR_EACH_TRIANGLE),
     )
     .map_err(|error| OpenError::Unreadable(error).to_string())?;
+    let visible = vec![true; model.parts.len()];
+    let history = History::new(model);
     Ok(OpenModel {
         file_name,
         folder: path.parent().unwrap_or(Path::new("")).to_owned(),
         bounds,
         view: Arc::new(view),
-        visible: vec![true; model.parts.len()],
+        visible,
         notes: opened.notes.iter().map(ToString::to_string).collect(),
-        history: History::new(model),
+        in_file: Arc::clone(history.model()),
+        history,
         checked: Vec::new(),
         check: CheckState::Running(Progress::default()),
         checking: None,
@@ -584,6 +607,56 @@ mod tests {
         assert_eq!(model.bounds.size(), [8.0, 6.0, 0.0]);
         // The history belongs to the model that was open before.
         assert!(!model.undo());
+    }
+
+    #[test]
+    fn knows_what_is_not_saved() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("plain.stl", TRIANGLE)));
+        let is_changed = |session: &Session| session.model().unwrap().is_changed();
+        let twice = Command::Resize([2.0; 3]);
+        assert!(!is_changed(&session));
+        session.model_mut().unwrap().apply(twice).unwrap();
+        assert!(is_changed(&session));
+        session.model_mut().unwrap().undo();
+        assert!(!is_changed(&session));
+        session.model_mut().unwrap().redo();
+        assert!(is_changed(&session));
+
+        // A copy that could not be saved changes nothing.
+        let target = file("changed.stl", "precious");
+        save_and_wait(&mut session, target.clone(), false);
+        assert!(is_changed(&session));
+        save_and_wait(&mut session, target.clone(), true);
+        assert!(!is_changed(&session));
+        // The copy is different from the model before the change.
+        session.model_mut().unwrap().undo();
+        assert!(is_changed(&session));
+        session.model_mut().unwrap().redo();
+        assert!(!is_changed(&session));
+
+        // A change while the copy is being saved is not in it.
+        let (sender, done) = channel();
+        session.save(target.clone(), Format::Stl, true, move || {
+            sender.send(()).unwrap();
+        });
+        session.model_mut().unwrap().apply(twice).unwrap();
+        done.recv().unwrap();
+        session.update();
+        assert!(is_changed(&session));
+
+        // A copy of the last model says nothing about the next one.
+        let (sender, done) = channel();
+        session.save(target, Format::Stl, true, move || {
+            sender.send(()).unwrap();
+        });
+        done.recv().unwrap();
+        session.open(file("later.stl", TRIANGLE), || {});
+        while session.model().unwrap().file_name != "later.stl" {
+            session.update();
+        }
+        session.update();
+        assert!(!is_changed(&session));
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod app;
 mod camera;
 mod check_panel;
 mod crash;
+mod leave;
 mod resize;
 mod save_window;
 mod session;

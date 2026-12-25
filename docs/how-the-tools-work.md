@@ -80,6 +80,16 @@ A 3MF keeps the shape, part names, positions and colors, but not the slicer's pr
 
 **Your printer:** slicers only show the colors of a file that also names a printer. If the model came from Bambu Studio or OrcaSlicer, the copy names the same printer. Otherwise the slicer starts with a general one, and you choose your own there. The app says when this happens.
 
+## Unsaved changes
+
+*Ticket: [ask before changes are lost](https://github.com/cyberautomate/stowbench/issues/40)*
+
+**What you do:** if you close StowBench or open another file, and your changes are not saved in a copy, the app asks first. **Save a copy** saves and then goes on. **Don't save** goes on without your changes. **Cancel** leaves everything as it was.
+
+**What happens:** StowBench remembers which step was last in a file. That is the model as you opened it, or the last copy you saved. If the model is at any other step, there is something to lose. So nothing is asked if you changed nothing, or if you went back with **Undo**. If you save and then undo, the model is different from your copy again, so the app asks.
+
+If a copy is still being saved, the app waits for it. If saving fails or you cancel it, the app stays open with your changes. While another file is opening, the open model can't be changed, because it is about to be replaced.
+
 ## Resize
 
 *Ticket: [resize, with undo](https://github.com/cyberautomate/stowbench/issues/14)*

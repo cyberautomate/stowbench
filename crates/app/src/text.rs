@@ -66,6 +66,10 @@ pub const SAVE_PRINTER: &str = "To show the colors, the slicer will open this fi
 pub const SAVE_HIDDEN: &str = "Hidden parts are saved too.";
 pub const SAVE_CHOOSE: &str = "Choose where to save…";
 pub const CANCEL: &str = "Cancel";
+pub const UNSAVED_TITLE: &str = "Save your changes?";
+pub const UNSAVED_CLOSE: &str = "If you close StowBench now, the changes are lost.";
+pub const UNSAVED_OPEN: &str = "If you open another file now, the changes are lost.";
+pub const UNSAVED_DISCARD: &str = "Don't save";
 pub const FILE_TYPES: &str = "3D models (STL, OBJ, 3MF)";
 pub const EMPTY_TITLE: &str = "Drop an STL, OBJ or 3MF file here";
 pub const EMPTY_BODY: &str = "or choose one from your computer";
@@ -151,6 +155,10 @@ pub fn saving(file: &str) -> String {
 
 pub fn saved(file: &str) -> String {
     format!("Saved {file}")
+}
+
+pub fn unsaved(file: &str) -> String {
+    format!("You changed {file} and haven't saved a copy with those changes.")
 }
 
 pub fn could_not_save(file: &str) -> String {

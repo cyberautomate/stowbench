@@ -46,7 +46,7 @@ All lengths are in millimetres. Files in other units are converted when opened.
 
 Steps 1, 4 and 5 are built, in `crates/engine/src/edit.rs`. Resizing is the only command so far. It only changes where each part is placed and how it is stretched, not its mesh, so it takes no noticeable time and runs without the background steps. Those come with the first slow tool, and will use the same `Progress` value as opening and saving (`crates/engine/src/progress.rs`).
 
-The history is a list of models. Undo and redo move along it. The app also keeps the meshes it has already prepared and sent to the graphics card, and only prepares the ones that changed.
+The history is a list of models. Undo and redo move along it. The app remembers which of them was last in a file, so it knows when closing would lose changes (`crates/app/src/leave.rs`). The app also keeps the meshes it has already prepared and sent to the graphics card, and only prepares the ones that changed.
 
 Every tool works this way, so undo, progress and cancel are written only once. Parts that don't change are shared between history steps rather than copied, which keeps memory use down.
 

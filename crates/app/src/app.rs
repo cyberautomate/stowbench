@@ -12,6 +12,7 @@ use stowbench_engine::{Command, Format, OPENS, Progress};
 
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
+use crate::leave::{self, Leaving, Next, Step};
 use crate::resize::ResizeTool;
 use crate::save_window::{Answer, SaveWindow};
 use crate::session::{CheckState, MOST_SMOOTH_TRIANGLES, OpenModel, Session};
@@ -43,6 +44,9 @@ pub struct StowBench {
     session: Session,
     camera: Camera,
     save_window: Option<SaveWindow>,
+    leaving: Option<Leaving>,
+    /// The person knows what will be lost.
+    may_close: bool,
     is_about_open: bool,
     /// The report of a fault that did not stop the app.
     crash: Option<PathBuf>,
@@ -88,6 +92,8 @@ impl StowBench {
             session: Session::default(),
             camera: Camera::fitting(1.0),
             save_window: None,
+            leaving: None,
+            may_close: false,
             is_about_open: false,
             crash: None,
             is_crash_test,
@@ -134,7 +140,58 @@ impl StowBench {
             .set_parent(frame)
             .pick_file();
         if let Some(path) = chosen {
-            self.open(context, path);
+            self.leave(context, Next::Open(path));
+        }
+    }
+
+    /// Closes the app or opens another file, but asks first if that would lose
+    /// changes.
+    fn leave(&mut self, context: &egui::Context, next: Next) {
+        if self.session.model().is_some_and(OpenModel::is_changed) {
+            // Only one question at a time.
+            self.save_window = None;
+            self.is_about_open = false;
+            self.leaving = Some(Leaving::new(next));
+            context.request_repaint();
+        } else {
+            self.go(context, next);
+        }
+    }
+
+    fn go(&mut self, context: &egui::Context, next: Next) {
+        match next {
+            Next::Open(path) => self.open(context, path),
+            Next::Close => {
+                self.may_close = true;
+                context.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// Goes on with closing or opening, if the person asked for that.
+    fn update_leaving(&mut self, context: &egui::Context) {
+        let (Some(mut leaving), Some(model)) = (self.leaving.take(), self.session.model()) else {
+            return;
+        };
+        let now = leave::Now {
+            is_changed: model.is_changed(),
+            is_saving: self.session.saving().is_some(),
+            is_choosing: self.save_window.is_some(),
+        };
+        match leaving.step(now) {
+            Step::Go => self.go(context, leaving.next),
+            Step::Stay => {}
+            Step::Wait => self.leaving = Some(leaving),
+            Step::Ask => match leaving.ask(context, &model.file_name) {
+                leave::Answer::Undecided => self.leaving = Some(leaving),
+                leave::Answer::Cancel => {}
+                leave::Answer::Discard => self.go(context, leaving.next),
+                leave::Answer::Save => {
+                    self.save_window = Some(SaveWindow::new(model));
+                    self.leaving = Some(leaving);
+                    context.request_repaint();
+                }
+            },
         }
     }
 
@@ -191,7 +248,9 @@ impl StowBench {
                 .on_hover_text(text::SAVE_HINT)
                 .clicked();
         });
-        let history = self.session.model().map(|model| &model.history);
+        let can_change = self.session.opening().is_none();
+        let history = self.session.model().filter(|_| can_change);
+        let history = history.map(|model| &model.history);
         ui.columns_const(|[left, right]| {
             for (ui, name, keys, change, pressed) in [
                 (
@@ -272,6 +331,11 @@ impl StowBench {
 
     /// Changes the model, and everything that depends on it.
     fn edit(&mut self, context: &egui::Context, change: impl FnOnce(&mut OpenModel) -> bool) {
+        // The model is about to make way for another one, so a change would be
+        // lost.
+        if self.session.opening().is_some() {
+            return;
+        }
         let Some(model) = self.session.model_mut() else {
             return;
         };
@@ -287,6 +351,7 @@ impl StowBench {
     fn details(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         ui.add_space(8.0);
         ui.heading(text::MODEL);
+        let can_change = self.session.opening().is_none();
         let Some(model) = self.session.model_mut() else {
             ui.label(text::NO_MODEL);
             return;
@@ -326,9 +391,11 @@ impl StowBench {
             ui.add_space(16.0);
             let now = Arc::clone(model.model());
             let has_hidden = model.visible.contains(&false);
-            asked.change = self
-                .resize
-                .show(ui, size, unit, |change| change.run(&now).map(drop));
+            ui.add_enabled_ui(can_change, |ui| {
+                asked.change = self
+                    .resize
+                    .show(ui, size, unit, |change| change.run(&now).map(drop));
+            });
             if has_hidden {
                 ui.label(RichText::new(text::RESIZE_HIDDEN).small());
             }
@@ -584,7 +651,15 @@ impl eframe::App for StowBench {
         // One model is open at a time, so only the first file is used.
         let dropped = ui.input(|input| Some(input.raw.dropped_files.first()?.path().to_owned()));
         if let Some(path) = dropped {
-            self.open(&context, path);
+            self.leave(&context, Next::Open(path));
+        }
+        let wants_to_close = ui.input(|input| input.viewport().close_requested());
+        if wants_to_close && !self.may_close {
+            let is_changed = self.session.model().is_some_and(OpenModel::is_changed);
+            if is_changed {
+                context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.leave(&context, Next::Close);
+            }
         }
 
         let mut asked = Asked {
@@ -650,6 +725,7 @@ impl eframe::App for StowBench {
         } else if asked.open {
             self.choose_file(&context, frame);
         }
+        self.update_leaving(&context);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
