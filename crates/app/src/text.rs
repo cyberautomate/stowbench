@@ -2,6 +2,8 @@
 //!
 //! Keeping them together makes them easy to review, and to translate later.
 
+use std::time::Duration;
+
 use stowbench_engine::{Command, ProblemKind};
 
 pub const APP_NAME: &str = "StowBench";
@@ -23,6 +25,11 @@ pub const THEME_DARK: &str = "Dark";
 
 pub const CHECK: &str = "Mesh check";
 pub const CHECK_RUNNING: &str = "Looking for problems…";
+pub const CHECK_SKIP: &str = "Skip";
+pub const CHECK_SKIPPED: &str = "The check was skipped.";
+pub const CHECK_NO_MEMORY: &str =
+    "There is not enough free memory to check this model. Close some other programs and try again.";
+pub const CHECK_AGAIN: &str = "Check the mesh";
 pub const CHECK_FAILED: &str = "The check stopped unexpectedly. The model may be damaged.";
 pub const CHECK_READY: &str = "Ready to print";
 pub const CHECK_CLEAN: &str = "No problems found.";
@@ -96,6 +103,15 @@ pub const ABOUT_OFFLINE: &str = "StowBench never uses the internet. Your models 
 pub const ABOUT_PROJECT: &str = "Project page";
 pub const ABOUT_FOLDER: &str = "Show settings folder";
 
+pub const SPEED_BUTTON: &str = "Speed test";
+pub const SPEED_HINT: &str = "Opens a second window, turns a very large model for a few seconds, and says how smooth it was.";
+pub const SPEED_TITLE: &str = "Speed test";
+pub const SPEED_PREPARING: &str = "Making a large model…";
+pub const SPEED_OPENING: &str = "Opening and checking it…";
+pub const SPEED_TURNING: &str = "Turning it. Leave the mouse and keyboard alone for a moment…";
+pub const SPEED_FAILED: &str = "The speed test could not finish.";
+pub const SPEED_COPY: &str = "Copy these results";
+
 pub const CRASH_TITLE: &str = "Something went wrong";
 pub const CRASH_CLOSED: &str =
     "StowBench has a fault and has to close. Your original file has not been changed.";
@@ -113,12 +129,20 @@ problem report on the project page.
 ";
 pub const ERROR_UNEXPECTED: &str =
     "Something went wrong inside StowBench while opening this file. The file has not been changed.";
+pub const ERROR_GRAPHICS_LIMIT: &str = "This model has more detail than your graphics card can show. Use another program to simplify it first.";
 pub const ERROR_SAVE_UNEXPECTED: &str = "Something went wrong inside StowBench while saving. If there was already a file with this name, it has not been changed.";
 pub const ERROR_START: &str =
     "StowBench could not start its 3D view. Updating your graphics driver may help.";
 
 pub fn opening(file: &str) -> String {
     format!("Opening {file}…")
+}
+
+pub fn large_model(limit: usize) -> String {
+    format!(
+        "This is a very large model, with more than {} triangles. It may turn slowly, and changes and saving take longer.",
+        count(limit)
+    )
 }
 
 pub fn saving(file: &str) -> String {
@@ -145,6 +169,40 @@ pub fn could_not_open(file: &str) -> String {
 
 pub fn window_title(file: &str) -> String {
     format!("{file} - {APP_NAME}")
+}
+
+/// What the speed test found.
+pub struct SpeedReport<'a> {
+    pub triangles: usize,
+    pub opening: Duration,
+    pub check: Duration,
+    /// Pictures in a second.
+    pub average: f64,
+    /// The same for the slowest moments.
+    pub slowest: f64,
+    pub view: [f32; 2],
+    pub graphics: &'a str,
+}
+
+pub fn speed_report(report: &SpeedReport<'_>) -> String {
+    let [width, height] = report.view;
+    [
+        version(),
+        format!("Triangles: {}", count(report.triangles)),
+        format!(
+            "Opening: {:.1} seconds (goal: less than 5)",
+            report.opening.as_secs_f64()
+        ),
+        format!("Mesh check: {:.1} seconds", report.check.as_secs_f64()),
+        format!(
+            "Turning: {:.0} frames a second (goal: at least 30)",
+            report.average
+        ),
+        format!("Slowest moments: {:.0} frames a second", report.slowest),
+        format!("3D view: {width:.0} × {height:.0}"),
+        format!("Graphics: {}", report.graphics),
+    ]
+    .join("\n")
 }
 
 /// How many problems of one kind there are.

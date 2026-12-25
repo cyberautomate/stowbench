@@ -19,7 +19,9 @@
 | A list of recently opened files *(not built yet)* | So you can reopen them quickly | Clear it, or turn it off |
 | A crash report, if the app has a fault | So you can choose to include it in a problem report | Delete the file |
 
-Everything is in one folder, `%APPDATA%\StowBench`. **About** at the bottom left has a button that shows it.
+The [speed test](speed.md) also makes a large model in the Windows folder for temporary files, and removes it as soon as it has been opened.
+
+Everything else is in one folder, `%APPDATA%\StowBench`. **About** at the bottom left has a button that shows it.
 
 ## Links
 

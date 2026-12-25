@@ -5,6 +5,7 @@ use rustc_hash::FxHashMap;
 
 use crate::open::OpenError;
 use crate::paint::{Filament, FilamentNumber, Paint};
+use crate::progress::{Cancelled, Progress};
 
 /// Everything in the file that is open. All lengths are in millimetres.
 #[derive(Clone, Debug, PartialEq)]
@@ -192,6 +193,7 @@ impl Mesh {
     /// usable.
     pub(crate) fn from_file(
         triangles: impl ExactSizeIterator<Item = [[f32; 3]; 3]> + Clone,
+        progress: &Progress,
     ) -> Result<Self, OpenError> {
         if triangles.len() == 0 {
             return Err(OpenError::NoTriangles);
@@ -207,37 +209,40 @@ impl Mesh {
                 triangle: index + 1,
             });
         }
-        Ok(Self::from_separate_triangles(triangles))
+        Ok(Self::from_separate_triangles(triangles, progress)?)
     }
 
     /// Joins separate triangles into a mesh. Corners in exactly the same place
     /// become one shared point.
-    fn from_separate_triangles(triangles: impl ExactSizeIterator<Item = [[f32; 3]; 3]>) -> Self {
+    fn from_separate_triangles(
+        separate: impl ExactSizeIterator<Item = [[f32; 3]; 3]>,
+        progress: &Progress,
+    ) -> Result<Self, Cancelled> {
+        let count = separate.len();
         // A closed mesh has about half as many points as triangles.
-        let expected_points = triangles.len() / 2 + 3;
+        let expected_points = count / 2 + 3;
         let mut points = Vec::with_capacity(expected_points);
         let mut index_of: FxHashMap<[u32; 3], u32> =
             FxHashMap::with_capacity_and_hasher(expected_points, Default::default());
 
-        let triangles = triangles
-            .map(|corners| {
-                corners.map(|corner| {
-                    // Adding zero turns -0.0 into 0.0. They are the same place
-                    // but have different bits.
-                    let corner = corner.map(|c| c + 0.0);
-                    match index_of.entry(corner.map(f32::to_bits)) {
-                        Entry::Occupied(known) => *known.get(),
-                        Entry::Vacant(new) => {
-                            let index = points.len() as u32;
-                            points.push(corner);
-                            *new.insert(index)
-                        }
+        let mut triangles = Vec::with_capacity(count);
+        for (index, corners) in separate.enumerate() {
+            progress.step(index, count)?;
+            triangles.push(corners.map(|corner| {
+                // Adding zero turns -0.0 into 0.0. They are the same place
+                // but have different bits.
+                let corner = corner.map(|c| c + 0.0);
+                match index_of.entry(corner.map(f32::to_bits)) {
+                    Entry::Occupied(known) => *known.get(),
+                    Entry::Vacant(new) => {
+                        let index = points.len() as u32;
+                        points.push(corner);
+                        *new.insert(index)
                     }
-                })
-            })
-            .collect();
-
-        Self { points, triangles }
+                }
+            }));
+        }
+        Ok(Self { points, triangles })
     }
 
     /// The same triangles, with every point somewhere else.
@@ -246,6 +251,11 @@ impl Mesh {
             points: self.points.iter().map(|&point| to(point)).collect(),
             triangles: self.triangles.clone(),
         }
+    }
+
+    /// Every triangle must refer to points in the list.
+    pub(crate) fn new(points: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Self {
+        Self { points, triangles }
     }
 
     pub fn points(&self) -> &[[f32; 3]] {

@@ -7,6 +7,7 @@ use eframe::egui::{self, Color32, Pos2, RichText, Stroke};
 use glam::{Mat4, Vec3};
 use stowbench_engine::ProblemKind;
 
+use crate::app::progress_bar;
 use crate::camera::Camera;
 use crate::session::{CheckState, Finding, OpenModel};
 use crate::text;
@@ -34,22 +35,23 @@ struct Chosen {
 }
 
 impl CheckPanel {
-    /// Shows the panel. Moves the camera if the person chose a problem.
-    pub fn show(&mut self, ui: &mut egui::Ui, model: &mut OpenModel, camera: &mut Camera) {
+    /// Shows the panel. Moves the camera if the person chose a problem. Returns
+    /// true if the person asked for a new check.
+    pub fn show(&mut self, ui: &mut egui::Ui, model: &mut OpenModel, camera: &mut Camera) -> bool {
         ui.heading(text::CHECK);
         let findings = match model.check_state() {
-            CheckState::Running => {
+            CheckState::Running(progress) => {
                 self.chosen = None;
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(text::CHECK_RUNNING);
-                });
-                return;
+                ui.label(text::CHECK_RUNNING);
+                if progress_bar(ui, progress, text::CHECK_SKIP) {
+                    progress.cancel();
+                }
+                return false;
             }
-            CheckState::Failed => {
+            CheckState::Stopped(reason) => {
                 self.chosen = None;
-                ui.label(text::CHECK_FAILED);
-                return;
+                ui.label(*reason);
+                return ui.button(text::CHECK_AGAIN).clicked();
             }
             CheckState::Done(findings) => Arc::clone(findings),
         };
@@ -107,6 +109,7 @@ impl CheckPanel {
                     .on_hover_text(name);
             }
         }
+        false
     }
 
     fn choose(

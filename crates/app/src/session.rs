@@ -7,12 +7,18 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
 
 use stowbench_engine::{
-    Bounds, Command, EditError, Format, History, Mesh, MeshCheck, Model, Place, ProblemKind,
-    open_file, save_copy,
+    Bounds, CheckError, Command, EditError, Format, History, Mesh, MeshCheck, Model, OpenError,
+    Place, ProblemKind, Progress, SaveError, expect_memory, open_file_with, save_copy_with,
 };
 
 use crate::text;
-use crate::viewport::ViewModel;
+use crate::viewport::{self, ViewModel};
+
+/// The most triangles that StowBench promises to handle smoothly.
+pub const MOST_SMOOTH_TRIANGLES: usize = 2_000_000;
+/// What it takes to send a model to the graphics card and check it, once it is
+/// open.
+const BYTES_FOR_EACH_TRIANGLE: usize = 160;
 
 /// A model that is open, with what the panels and the 3D view need from it.
 pub struct OpenModel {
@@ -30,14 +36,27 @@ pub struct OpenModel {
     /// only in the history.
     checked: Vec<Checked>,
     check: CheckState,
-    checking: Option<Receiver<Checked>>,
+    checking: Option<Checking>,
 }
 
 type Checked = (Arc<Mesh>, Arc<MeshCheck>);
 
+/// A check that runs in the background. It stops when this is dropped.
+struct Checking {
+    progress: Progress,
+    results: Receiver<Result<Checked, CheckError>>,
+}
+
+impl Drop for Checking {
+    fn drop(&mut self) {
+        self.progress.cancel();
+    }
+}
+
 pub enum CheckState {
-    Running,
-    Failed,
+    Running(Progress),
+    /// There is no result, for this reason.
+    Stopped(&'static str),
     /// One for each kind of problem in the whole model.
     Done(Arc<Vec<Finding>>),
 }
@@ -99,16 +118,28 @@ impl OpenModel {
             self.collect_findings();
             return;
         }
-        self.check = CheckState::Running;
-        let (sender, checking) = channel();
-        self.checking = Some(checking);
+        let progress = Progress::default();
+        self.check = CheckState::Running(progress.clone());
+        let (sender, results) = channel();
+        self.checking = Some(Checking {
+            progress: progress.clone(),
+            results,
+        });
         thread::spawn(move || {
             let _done = OnDrop(Some(on_done));
             let sender = sender;
+            let total: usize = wanted.iter().map(|mesh| mesh.triangles().len()).sum();
+            let share = |done: usize| done as f32 / total as f32;
+            let mut done = 0;
             for mesh in wanted {
-                let check = Arc::new(MeshCheck::of(&mesh));
-                // Stop if the model was closed or changed.
-                if sender.send((mesh, check)).is_err() {
+                let start = done;
+                done += mesh.triangles().len();
+                let progress = progress.part(share(start), share(done));
+                let result = MeshCheck::of_with(&mesh, &progress);
+                let is_stopped = result.is_err();
+                let result = result.map(|check| (mesh, Arc::new(check)));
+                // The receiver is gone if the model was closed or changed.
+                if sender.send(result).is_err() || is_stopped {
                     break;
                 }
             }
@@ -120,8 +151,16 @@ impl OpenModel {
             return;
         };
         loop {
-            match checking.try_recv() {
-                Ok(checked) => self.checked.push(checked),
+            match checking.results.try_recv() {
+                Ok(Ok(checked)) => self.checked.push(checked),
+                Ok(Err(error)) => {
+                    self.check = CheckState::Stopped(match error {
+                        CheckError::Cancelled => text::CHECK_SKIPPED,
+                        CheckError::OutOfMemory => text::CHECK_NO_MEMORY,
+                    });
+                    self.checking = None;
+                    return;
+                }
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => break,
             }
@@ -142,7 +181,7 @@ impl OpenModel {
             .map(|part| known.get(&Arc::as_ptr(&part.mesh)).copied())
             .collect();
         let Some(checks) = checks else {
-            self.check = CheckState::Failed;
+            self.check = CheckState::Stopped(text::CHECK_FAILED);
             return;
         };
         let mut findings = Vec::new();
@@ -202,12 +241,20 @@ pub struct Problem {
 
 struct Opening {
     file_name: String,
+    progress: Progress,
     result: Receiver<Result<OpenModel, String>>,
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.progress.cancel();
+    }
 }
 
 struct Saving {
     file_name: String,
-    result: Receiver<Result<(), String>>,
+    progress: Progress,
+    result: Receiver<Result<(), SaveError>>,
     thread: JoinHandle<()>,
 }
 
@@ -232,8 +279,10 @@ impl Session {
         let (sender, result) = channel();
         self.problem = None;
         self.saved = None;
+        let progress = Progress::default();
         self.opening = Some(Opening {
             file_name: file_name.clone(),
+            progress: progress.clone(),
             result,
         });
         thread::spawn(move || {
@@ -242,7 +291,7 @@ impl Session {
             let _done = OnDrop(Some(on_done));
             let sender = sender;
             // The receiver is gone if another file was opened since.
-            let _ = sender.send(prepare(&path, file_name));
+            let _ = sender.send(prepare(&path, file_name, &progress));
         });
     }
 
@@ -266,14 +315,22 @@ impl Session {
         self.problem = None;
         self.saved = None;
         let file_name = file_name(&path);
+        let progress = Progress::default();
+        let shown = progress.clone();
         let thread = thread::spawn(move || {
             let _done = OnDrop(Some(on_done));
             let sender = sender;
-            let result = save_copy(&model, &path, format, may_replace);
-            let _ = sender.send(result.map_err(|error| error.to_string()));
+            let _ = sender.send(save_copy_with(
+                &model,
+                &path,
+                format,
+                may_replace,
+                &progress,
+            ));
         });
         self.saving = Some(Saving {
             file_name,
+            progress: shown,
             result,
             thread,
         });
@@ -293,14 +350,22 @@ impl Session {
         let result = match saving.result.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err(text::ERROR_SAVE_UNEXPECTED.to_owned()),
+            Err(TryRecvError::Disconnected) => {
+                self.problem = Some(Problem {
+                    title: text::could_not_save(&saving.file_name),
+                    explanation: text::ERROR_SAVE_UNEXPECTED.to_owned(),
+                });
+                self.saving = None;
+                return;
+            }
         };
         match result {
             Ok(()) => self.saved = Some(saving.file_name.clone()),
-            Err(explanation) => {
+            Err(SaveError::Cancelled) => {}
+            Err(error) => {
                 self.problem = Some(Problem {
                     title: text::could_not_save(&saving.file_name),
-                    explanation,
+                    explanation: error.to_string(),
                 });
             }
         }
@@ -343,14 +408,22 @@ impl Session {
         self.model.as_mut()
     }
 
-    /// The name of the file being opened, if there is one.
-    pub fn opening(&self) -> Option<&str> {
-        self.opening.as_ref().map(|o| o.file_name.as_str())
+    /// The name of the file being opened, if there is one, and how far it is.
+    pub fn opening(&self) -> Option<(&str, &Progress)> {
+        let opening = self.opening.as_ref();
+        opening.map(|opening| (opening.file_name.as_str(), &opening.progress))
     }
 
-    /// The name of the copy being saved, if there is one.
-    pub fn saving(&self) -> Option<&str> {
-        self.saving.as_ref().map(|s| s.file_name.as_str())
+    /// Stops opening a file. The model that was open stays.
+    pub fn cancel_opening(&mut self) {
+        self.opening = None;
+    }
+
+    /// The name of the copy being saved, if there is one, and how far it is.
+    /// Cancelling the progress stops it.
+    pub fn saving(&self) -> Option<(&str, &Progress)> {
+        let saving = self.saving.as_ref();
+        saving.map(|saving| (saving.file_name.as_str(), &saving.progress))
     }
 
     /// The name of the copy that was just saved, if there is one.
@@ -388,22 +461,35 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-fn prepare(path: &Path, file_name: String) -> Result<OpenModel, String> {
-    let opened = open_file(path).map_err(|error| error.to_string())?;
+fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenModel, String> {
+    let opened = open_file_with(path, &progress.part(0.0, 0.9));
+    let opened = opened.map_err(|error: OpenError| error.to_string())?;
     let model = opened.model;
     let bounds = model
         .bounds()
         .ok_or_else(|| text::ERROR_UNEXPECTED.to_owned())?;
+    let view = ViewModel::new(&model, bounds, None);
+    if !viewport::can_show(&view) {
+        return Err(text::ERROR_GRAPHICS_LIMIT.to_owned());
+    }
+    // The model still has to be drawn and checked. There is no way back from
+    // running out of memory then.
+    expect_memory(
+        model
+            .triangle_count()
+            .saturating_mul(BYTES_FOR_EACH_TRIANGLE),
+    )
+    .map_err(|error| OpenError::Unreadable(error).to_string())?;
     Ok(OpenModel {
         file_name,
         folder: path.parent().unwrap_or(Path::new("")).to_owned(),
         bounds,
-        view: Arc::new(ViewModel::new(&model, bounds, None)),
+        view: Arc::new(view),
         visible: vec![true; model.parts.len()],
         notes: opened.notes.iter().map(ToString::to_string).collect(),
         history: History::new(model),
         checked: Vec::new(),
-        check: CheckState::Running,
+        check: CheckState::Running(Progress::default()),
         checking: None,
     })
 }
@@ -512,7 +598,7 @@ mod tests {
         assert!(open_and_wait(&mut session, file("open.obj", &both)));
         let (sender, done) = channel();
         let model = session.model_mut().unwrap();
-        assert!(matches!(model.check_state(), CheckState::Running));
+        assert!(matches!(model.check_state(), CheckState::Running(_)));
         model.start_check(move || sender.send(()).unwrap());
         done.recv().unwrap();
         session.update();
@@ -537,6 +623,54 @@ mod tests {
         model.apply(Command::Resize([2.0; 3])).unwrap();
         model.start_check(|| panic!("nothing had to be checked"));
         assert!(matches!(model.check_state(), CheckState::Done(found) if found.len() == 1));
+    }
+
+    #[test]
+    fn a_check_can_be_skipped_and_started_again() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("skip.stl", TRIANGLE)));
+        let model = session.model_mut().unwrap();
+        // Too fast to stop in time, so stop it from the start.
+        let mut skipped = false;
+        for _ in 0..1000 {
+            let (sender, done) = channel();
+            model.checked.clear();
+            model.start_check(move || sender.send(()).unwrap());
+            if let CheckState::Running(progress) = model.check_state() {
+                progress.cancel();
+            }
+            done.recv().unwrap();
+            model.update_check();
+            if matches!(
+                model.check_state(),
+                CheckState::Stopped(text::CHECK_SKIPPED)
+            ) {
+                skipped = true;
+                break;
+            }
+        }
+        assert!(skipped);
+
+        let (sender, done) = channel();
+        model.start_check(move || sender.send(()).unwrap());
+        done.recv().unwrap();
+        model.update_check();
+        assert!(matches!(model.check_state(), CheckState::Done(_)));
+    }
+
+    #[test]
+    fn cancelling_keeps_the_open_model() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("kept.stl", TRIANGLE)));
+        let (sender, done) = channel();
+        session.open(file("other.stl", TRIANGLE), move || {
+            sender.send(()).unwrap();
+        });
+        session.cancel_opening();
+        done.recv().unwrap();
+        assert!(!session.update());
+        assert!(session.opening().is_none() && session.problem().is_none());
+        assert_eq!(session.model().unwrap().file_name, "kept.stl");
     }
 
     #[test]

@@ -4,7 +4,7 @@ StowBench is a free, open source Windows app for people with 3D printers. It ope
 
 It runs entirely on your computer. It has no account, no ads and no tracking, and it never uses the internet.
 
-> **Status: early development.** The app can open STL, OBJ and 3MF files and show them, with the colors stored in a 3MF. It checks a model for problems and shows where they are. It can resize a model, with undo and redo, and save a copy in any of these formats. A 3MF keeps its colors. The other tools are planned, and there is no public release yet. Follow the work in the [overall spec](https://github.com/cyberautomate/stowbench/issues/1).
+> **Status: early development.** The app can open STL, OBJ and 3MF files and show them, with the colors stored in a 3MF. It checks a model for problems and shows where they are. It can resize a model, with undo and redo, and save a copy in any of these formats. A 3MF keeps its colors. Slow work shows its progress and can be cancelled. The other tools are planned, and there is no public release yet. Follow the work in the [overall spec](https://github.com/cyberautomate/stowbench/issues/1).
 
 ## What the first release will do
 
@@ -44,6 +44,7 @@ To run the tests, use `cargo test`.
 | [How the tools work](docs/how-the-tools-work.md) | What each tool does, step by step, in plain language |
 | [File formats](docs/file-formats.md) | What STL, OBJ and 3MF can hold, and what is kept when saving |
 | [Privacy](docs/privacy.md) | What "never uses the internet" means, and how to check it |
+| [Speed](docs/speed.md) | How large a model can be, and how to test your own computer |
 | [Architecture](docs/architecture.md) | How the program is put together |
 | [Glossary](GLOSSARY.md) | The words used in the app, the docs and the tickets |
 | [Decision records](docs/adr/) | Why the big choices were made |

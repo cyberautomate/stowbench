@@ -10,6 +10,7 @@ use zip::result::ZipError;
 
 use super::xml;
 use crate::open::OpenError;
+use crate::progress::{Progress, expect_memory};
 
 /// Model files shrink to about a tenth of their size. Files made to fill up a
 /// computer shrink a thousand times.
@@ -21,10 +22,14 @@ pub struct Package {
     archive: ZipArchive<BufReader<File>>,
     /// How many more bytes may be unpacked, over the whole archive.
     allowance: Rc<Cell<u64>>,
+    progress: Progress,
+    /// How many bytes there are to unpack, and how many of them are done.
+    total: usize,
+    done: Rc<Cell<usize>>,
 }
 
 impl Package {
-    pub fn open(mut file: File) -> Result<Self, OpenError> {
+    pub fn open(mut file: File, progress: Progress) -> Result<Self, OpenError> {
         let length = file.metadata().map_err(OpenError::Unreadable)?.len();
         if length == 0 {
             return Err(OpenError::Empty);
@@ -40,10 +45,30 @@ impl Package {
             _ => OpenError::WrongType,
         })?;
         let allowance = length.saturating_mul(MOST_GROWTH).max(ALWAYS_ALLOWED);
-        Ok(Self {
+        let mut package = Self {
             archive,
             allowance: Rc::new(Cell::new(allowance)),
-        })
+            progress,
+            total: 0,
+            done: Rc::default(),
+        };
+        // The models are by far the largest pieces.
+        for index in 0..package.archive.len() {
+            if let Ok(entry) = package.archive.by_index_raw(index)
+                && let Ok(name) = entry.name()
+                && name.to_ascii_lowercase().ends_with(".model")
+            {
+                let size = usize::try_from(entry.size()).unwrap_or(usize::MAX);
+                package.total = package.total.saturating_add(size);
+            }
+        }
+        // A model takes less memory than its text.
+        let needed = u64::try_from(package.total)
+            .unwrap_or(u64::MAX)
+            .min(allowance);
+        expect_memory(usize::try_from(needed).unwrap_or(usize::MAX))
+            .map_err(OpenError::Unreadable)?;
+        Ok(package)
     }
 
     /// The name of the file that lists what to print.
@@ -76,6 +101,9 @@ impl Package {
         let limited = Limited {
             inner: entry,
             allowance: Rc::clone(&self.allowance),
+            progress: self.progress.clone(),
+            total: self.total,
+            done: Rc::clone(&self.done),
         };
         reader(&mut BufReader::new(limited)).map_err(|xml::Damaged| {
             if self.allowance.get() == 0 {
@@ -100,10 +128,13 @@ impl Package {
     }
 }
 
-/// Stops with an error when the allowance is used up.
+/// Stops with an error when the allowance is used up, or the job is cancelled.
 struct Limited<R> {
     inner: R,
     allowance: Rc<Cell<u64>>,
+    progress: Progress,
+    total: usize,
+    done: Rc<Cell<usize>>,
 }
 
 impl<R: Read> Read for Limited<R> {
@@ -114,6 +145,8 @@ impl<R: Read> Read for Limited<R> {
         if left == 0 {
             return Err(io::Error::other("unpacked too much"));
         }
+        self.done.set(self.done.get() + count);
+        self.progress.at(self.done.get(), self.total)?;
         Ok(count)
     }
 }

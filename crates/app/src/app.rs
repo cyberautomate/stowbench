@@ -2,19 +2,21 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use eframe::egui::{
     self, Align2, Key, KeyboardShortcut, Modifiers, PointerButton, RichText, Sense,
 };
 use glam::Vec2;
-use stowbench_engine::{Command, Format, OPENS};
+use stowbench_engine::{Command, Format, OPENS, Progress};
 
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
 use crate::resize::ResizeTool;
 use crate::save_window::{Answer, SaveWindow};
-use crate::session::{OpenModel, Session};
+use crate::session::{CheckState, MOST_SMOOTH_TRIANGLES, OpenModel, Session};
 use crate::settings::{Settings, Unit};
+use crate::speed::{Now, SpeedTest};
 use crate::{about, crash, text, viewport};
 
 const OPEN_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -45,6 +47,11 @@ pub struct StowBench {
     /// The report of a fault that did not stop the app.
     crash: Option<PathBuf>,
     is_crash_test: bool,
+    /// The name of the graphics card and its driver.
+    graphics: String,
+    speed: Option<SpeedTest>,
+    /// The size of the 3D view on the screen, in dots.
+    view_size: [f32; 2],
 }
 
 /// What the person asked for by pressing a button or a key.
@@ -58,25 +65,22 @@ struct Asked {
 }
 
 impl StowBench {
-    pub fn new(
-        context: &eframe::CreationContext<'_>,
-        file: Option<PathBuf>,
-        is_crash_test: bool,
-    ) -> Result<Self, String> {
+    pub fn new(context: &eframe::CreationContext<'_>, is_crash_test: bool) -> Result<Self, String> {
         let graphics = context
             .wgpu_render_state
             .as_ref()
             .ok_or(text::ERROR_START)?;
         viewport::install(graphics);
         let card = graphics.adapter.get_info();
-        crash::note_graphics(format!(
+        let graphics = format!(
             "{}, {}, driver {} {}",
             card.name, card.backend, card.driver, card.driver_info
-        ));
+        );
+        crash::note_graphics(graphics.clone());
 
         let settings = Settings::load(context.storage);
         context.egui_ctx.set_theme(settings.theme);
-        let mut app = Self {
+        Ok(Self {
             settings,
             tool: Tool::default(),
             resize: ResizeTool::default(),
@@ -87,14 +91,39 @@ impl StowBench {
             is_about_open: false,
             crash: None,
             is_crash_test,
-        };
-        if let Some(file) = file {
-            app.open(&context.egui_ctx, file);
-        }
-        Ok(app)
+            graphics,
+            speed: None,
+            view_size: [0.0; 2],
+        })
     }
 
-    fn open(&mut self, context: &egui::Context, path: PathBuf) {
+    pub fn test_speed(&mut self, context: &egui::Context, file: Option<PathBuf>) {
+        self.speed = Some(SpeedTest::new(file, self.graphics.clone(), context));
+    }
+
+    /// Goes on with the speed test, if there is one.
+    fn update_speed_test(&mut self, context: &egui::Context) {
+        let Some(speed) = &mut self.speed else {
+            return;
+        };
+        let model = self.session.model();
+        let wanted = speed.update(&Now {
+            is_opening: self.session.opening().is_some(),
+            is_checking: model
+                .is_some_and(|model| matches!(model.check_state(), CheckState::Running(_))),
+            triangles: model.map(|model| model.model().triangle_count()),
+            view: self.view_size,
+        });
+        if speed.is_running() {
+            context.request_repaint();
+        }
+        self.camera.turn(Vec2::new(wanted.turn, 0.0));
+        if let Some(file) = wanted.open {
+            self.open(context, file);
+        }
+    }
+
+    pub fn open(&mut self, context: &egui::Context, path: PathBuf) {
         let context = context.clone();
         self.session.open(path, move || context.request_repaint());
     }
@@ -282,8 +311,17 @@ impl StowBench {
                 ),
             ],
         );
+        if model.model().triangle_count() > MOST_SMOOTH_TRIANGLES {
+            ui.add_space(4.0);
+            let color = ui.visuals().warn_fg_color;
+            let warning = text::large_model(MOST_SMOOTH_TRIANGLES);
+            ui.label(RichText::new(warning).color(color));
+        }
         ui.add_space(16.0);
-        self.check.show(ui, model, &mut self.camera);
+        if self.check.show(ui, model, &mut self.camera) {
+            let context = ui.ctx().clone();
+            model.start_check(move || context.request_repaint());
+        }
         if self.tool == Tool::Resize {
             ui.add_space(16.0);
             let now = Arc::clone(model.model());
@@ -325,6 +363,7 @@ impl StowBench {
     fn model_view(&mut self, ui: &mut egui::Ui) -> bool {
         let rect = ui.available_rect_before_wrap();
         let mut choose = false;
+        self.view_size = (rect.size() * ui.ctx().pixels_per_point()).into();
         if let Some(model) = self.session.model() {
             let view = Arc::clone(&model.view);
             let visible = model.visible.clone();
@@ -363,20 +402,22 @@ impl StowBench {
             });
         }
 
-        if let Some(file) = self.session.opening() {
+        if let Some((file, progress)) = self.session.opening() {
+            let mut cancel = false;
             message(ui, "opening", rect, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(text::opening(file));
-                });
+                ui.label(text::opening(file));
+                cancel = progress_bar(ui, progress, text::CANCEL);
             });
+            if cancel {
+                self.session.cancel_opening();
+            }
         }
-        if let Some(file) = self.session.saving() {
+        if let Some((file, progress)) = self.session.saving() {
             message(ui, "saving", rect, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(text::saving(file));
-                });
+                ui.label(text::saving(file));
+                if progress_bar(ui, progress, text::CANCEL) {
+                    progress.cancel();
+                }
             });
         }
         if let Some(file) = self.session.saved() {
@@ -401,6 +442,13 @@ impl StowBench {
             });
             if dismiss {
                 self.session.dismiss_problem();
+            }
+        }
+        if let Some(speed) = &self.speed {
+            let mut dismiss = false;
+            message(ui, "speed", rect, |ui| dismiss = speed.show(ui));
+            if dismiss {
+                self.speed = None;
             }
         }
         if let Some(report) = &self.crash {
@@ -530,6 +578,8 @@ impl eframe::App for StowBench {
             let title = text::window_title(&model.file_name);
             context.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
+
+        self.update_speed_test(&context);
 
         // One model is open at a time, so only the first file is used.
         let dropped = ui.input(|input| Some(input.raw.dropped_files.first()?.path().to_owned()));
@@ -688,6 +738,23 @@ fn part_list(ui: &mut egui::Ui, model: &mut OpenModel) {
         ui.checkbox(&mut model.visible[index], name)
             .on_hover_text(name);
     });
+}
+
+/// Shows how far a job is. Returns true if the person wants to stop it.
+pub fn progress_bar(ui: &mut egui::Ui, progress: &Progress, stop: &str) -> bool {
+    // Often enough to look smooth.
+    ui.ctx().request_repaint_after(Duration::from_millis(50));
+    ui.horizontal(|ui| {
+        let height = ui.spacing().interact_size.y;
+        ui.add(
+            egui::ProgressBar::new(progress.share())
+                .desired_width(150.0)
+                .desired_height(height)
+                .show_percentage(),
+        );
+        ui.button(stop).clicked()
+    })
+    .inner
 }
 
 /// A box over the top of the 3D view.
