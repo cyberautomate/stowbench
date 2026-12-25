@@ -2,7 +2,7 @@
 //!
 //! Keeping them together makes them easy to review, and to translate later.
 
-use stowbench_engine::Command;
+use stowbench_engine::{Command, ProblemKind};
 
 pub const APP_NAME: &str = "StowBench";
 
@@ -20,6 +20,16 @@ pub const THEME: &str = "Theme";
 pub const THEME_SYSTEM: &str = "Match Windows";
 pub const THEME_LIGHT: &str = "Light";
 pub const THEME_DARK: &str = "Dark";
+
+pub const CHECK: &str = "Mesh check";
+pub const CHECK_RUNNING: &str = "Looking for problems…";
+pub const CHECK_FAILED: &str = "The check stopped unexpectedly. The model may be damaged.";
+pub const CHECK_READY: &str = "Ready to print";
+pub const CHECK_CLEAN: &str = "No problems found.";
+pub const CHECK_MINOR: &str = "These are rarely a problem:";
+pub const CHECK_SERIOUS: &str = "May not print correctly";
+pub const PREVIOUS: &str = "Previous";
+pub const NEXT: &str = "Next";
 
 pub const IN_PROPORTION: &str = "Keep proportions";
 pub const IN_PROPORTION_HINT: &str = "Clear this to change each direction by itself.";
@@ -112,6 +122,48 @@ pub fn could_not_open(file: &str) -> String {
 
 pub fn window_title(file: &str) -> String {
     format!("{file} - {APP_NAME}")
+}
+
+/// How many problems of one kind there are.
+pub fn problem(kind: ProblemKind, number: usize) -> String {
+    let (one, more) = match kind {
+        ProblemKind::Hole => ("hole", "holes"),
+        ProblemKind::FlippedFace => ("flipped face", "flipped faces"),
+        ProblemKind::SharedEdge => ("shared edge", "shared edges"),
+        ProblemKind::EmptyFace => ("empty face", "empty faces"),
+        ProblemKind::LoosePiece => ("loose piece", "loose pieces"),
+    };
+    format!("{} {}", count(number), if number == 1 { one } else { more })
+}
+
+/// What a problem means for printing.
+pub fn problem_meaning(kind: ProblemKind) -> &'static str {
+    match kind {
+        ProblemKind::Hole => {
+            "Triangles are missing here. The slicer can't tell inside from outside, so it may leave gaps or fill the wrong areas."
+        }
+        ProblemKind::FlippedFace => {
+            "The surface faces inward here. This area may print hollow or disappear."
+        }
+        ProblemKind::SharedEdge => {
+            "More than two faces meet at one edge here. The slicer has to guess which ones belong together."
+        }
+        ProblemKind::EmptyFace => {
+            "A triangle here has no area. It doesn't change the print, but can confuse other programs."
+        }
+        ProblemKind::LoosePiece => {
+            "This piece is not joined to the largest one. That can be intended, but a stray speck may print in mid-air."
+        }
+    }
+}
+
+/// Which of several places is shown.
+pub fn place(at: usize, places: usize) -> String {
+    format!("{} of {}", count(at), count(places))
+}
+
+pub fn in_part(name: &str) -> String {
+    format!("In {name}")
 }
 
 /// The name of a change, after "Undo" or "Redo".

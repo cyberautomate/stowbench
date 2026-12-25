@@ -1,11 +1,15 @@
 //! What is open, what is being opened, and what went wrong.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
 
-use stowbench_engine::{Bounds, Command, EditError, Format, History, Model, open_file, save_copy};
+use stowbench_engine::{
+    Bounds, Command, EditError, Format, History, Mesh, MeshCheck, Model, Place, ProblemKind,
+    open_file, save_copy,
+};
 
 use crate::text;
 use crate::viewport::ViewModel;
@@ -22,6 +26,43 @@ pub struct OpenModel {
     /// What the person should know about how the file was opened.
     pub notes: Vec<String>,
     pub view: Arc<ViewModel>,
+    /// The result for every mesh that was checked, also for those that are
+    /// only in the history.
+    checked: Vec<Checked>,
+    check: CheckState,
+    checking: Option<Receiver<Checked>>,
+}
+
+type Checked = (Arc<Mesh>, Arc<MeshCheck>);
+
+pub enum CheckState {
+    Running,
+    Failed,
+    /// One for each kind of problem in the whole model.
+    Done(Arc<Vec<Finding>>),
+}
+
+/// Every problem of one kind, in all parts together.
+pub struct Finding {
+    pub kind: ProblemKind,
+    pub count: usize,
+    pub places: Vec<Spot>,
+}
+
+/// One place where a problem is.
+pub struct Spot {
+    pub part: usize,
+    check: Arc<MeshCheck>,
+    /// The position in the list for its kind in `check`.
+    index: usize,
+}
+
+impl Spot {
+    pub fn place(&self, kind: ProblemKind) -> &Place {
+        let mut problems = self.check.problems.iter();
+        let problem = problems.find(|problem| problem.kind == kind);
+        &problem.expect("a spot is made from its check").places[self.index]
+    }
 }
 
 impl OpenModel {
@@ -33,6 +74,100 @@ impl OpenModel {
         self.history.apply(command)?;
         self.refresh();
         Ok(())
+    }
+
+    pub fn check_state(&self) -> &CheckState {
+        &self.check
+    }
+
+    /// Checks the meshes that are new, in the background. `on_done` is called
+    /// from another thread when there is something to collect.
+    pub fn start_check(&mut self, on_done: impl FnOnce() + Send + 'static) {
+        let mut wanted: Vec<Arc<Mesh>> = Vec::new();
+        let mut known: HashSet<*const Mesh> = self
+            .checked
+            .iter()
+            .map(|(mesh, _)| Arc::as_ptr(mesh))
+            .collect();
+        for part in &self.model().parts {
+            if known.insert(Arc::as_ptr(&part.mesh)) {
+                wanted.push(Arc::clone(&part.mesh));
+            }
+        }
+        if wanted.is_empty() {
+            self.checking = None;
+            self.collect_findings();
+            return;
+        }
+        self.check = CheckState::Running;
+        let (sender, checking) = channel();
+        self.checking = Some(checking);
+        thread::spawn(move || {
+            let _done = OnDrop(Some(on_done));
+            let sender = sender;
+            for mesh in wanted {
+                let check = Arc::new(MeshCheck::of(&mesh));
+                // Stop if the model was closed or changed.
+                if sender.send((mesh, check)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    fn update_check(&mut self) {
+        let Some(checking) = &self.checking else {
+            return;
+        };
+        loop {
+            match checking.try_recv() {
+                Ok(checked) => self.checked.push(checked),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        self.checking = None;
+        self.collect_findings();
+    }
+
+    /// Puts the results for all parts together.
+    fn collect_findings(&mut self) {
+        let known: HashMap<_, _> = self
+            .checked
+            .iter()
+            .map(|(mesh, check)| (Arc::as_ptr(mesh), check))
+            .collect();
+        let parts = self.history.model().parts.iter();
+        let checks: Option<Vec<_>> = parts
+            .map(|part| known.get(&Arc::as_ptr(&part.mesh)).copied())
+            .collect();
+        let Some(checks) = checks else {
+            self.check = CheckState::Failed;
+            return;
+        };
+        let mut findings = Vec::new();
+        for kind in ProblemKind::ALL {
+            let mut finding = Finding {
+                kind,
+                count: 0,
+                places: Vec::new(),
+            };
+            for (part, check) in checks.iter().enumerate() {
+                for problem in check.problems.iter().filter(|p| p.kind == kind) {
+                    finding.count += problem.count;
+                    let places = 0..problem.places.len();
+                    finding.places.extend(places.map(|index| Spot {
+                        part,
+                        check: Arc::clone(check),
+                        index,
+                    }));
+                }
+            }
+            if finding.count > 0 {
+                findings.push(finding);
+            }
+        }
+        self.check = CheckState::Done(Arc::new(findings));
     }
 
     /// Returns false if there is nothing to undo.
@@ -175,6 +310,9 @@ impl Session {
     /// Collects finished results. Returns true if a new model is now open.
     pub fn update(&mut self) -> bool {
         self.update_saving();
+        if let Some(model) = &mut self.model {
+            model.update_check();
+        }
         let Some(opening) = &self.opening else {
             return false;
         };
@@ -264,6 +402,9 @@ fn prepare(path: &Path, file_name: String) -> Result<OpenModel, String> {
         visible: vec![true; model.parts.len()],
         notes: opened.notes.iter().map(ToString::to_string).collect(),
         history: History::new(model),
+        checked: Vec::new(),
+        check: CheckState::Running,
+        checking: None,
     })
 }
 
@@ -357,6 +498,45 @@ mod tests {
         assert_eq!(model.bounds.size(), [8.0, 6.0, 0.0]);
         // The history belongs to the model that was open before.
         assert!(!model.undo());
+    }
+
+    #[test]
+    fn a_check_covers_all_parts_and_outlives_a_resize() {
+        let object = "o NAME\nv 0 0 0\nv 4 0 0\nv 0 3 0\nv 0 0 5\nf 1 2 4\nf 2 3 4\nf 3 1 4\n";
+        let second = object.replace("NAME", "b").replace("f 1 2 4", "f 5 6 8");
+        let second = second
+            .replace("f 2 3 4", "f 6 7 8")
+            .replace("f 3 1 4", "f 7 5 8");
+        let both = object.replace("NAME", "a") + &second;
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("open.obj", &both)));
+        let (sender, done) = channel();
+        let model = session.model_mut().unwrap();
+        assert!(matches!(model.check_state(), CheckState::Running));
+        model.start_check(move || sender.send(()).unwrap());
+        done.recv().unwrap();
+        session.update();
+
+        let model = session.model_mut().unwrap();
+        let CheckState::Done(findings) = model.check_state() else {
+            panic!("the check is not done");
+        };
+        // Each is missing its bottom.
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            (findings[0].kind, findings[0].count),
+            (ProblemKind::Hole, 2)
+        );
+        assert_eq!(findings[0].places[1].part, 1);
+        assert_eq!(
+            findings[0].places[1].place(ProblemKind::Hole).edges.len(),
+            3
+        );
+
+        // Resizing doesn't change the mesh, so the result is there at once.
+        model.apply(Command::Resize([2.0; 3])).unwrap();
+        model.start_check(|| panic!("nothing had to be checked"));
+        assert!(matches!(model.check_state(), CheckState::Done(found) if found.len() == 1));
     }
 
     #[test]

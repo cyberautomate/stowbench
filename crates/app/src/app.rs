@@ -10,6 +10,7 @@ use glam::Vec2;
 use stowbench_engine::{Command, Format, OPENS};
 
 use crate::camera::Camera;
+use crate::check_panel::CheckPanel;
 use crate::resize::ResizeTool;
 use crate::save_window::{Answer, SaveWindow};
 use crate::session::{OpenModel, Session};
@@ -36,6 +37,7 @@ pub struct StowBench {
     settings: Settings,
     tool: Tool,
     resize: ResizeTool,
+    check: CheckPanel,
     session: Session,
     camera: Camera,
     save_window: Option<SaveWindow>,
@@ -68,6 +70,7 @@ impl StowBench {
             settings,
             tool: Tool::default(),
             resize: ResizeTool::default(),
+            check: CheckPanel::default(),
             session: Session::default(),
             camera: Camera::fitting(1.0),
             save_window: None,
@@ -222,13 +225,15 @@ impl StowBench {
     }
 
     /// Changes the model, and everything that depends on it.
-    fn edit(&mut self, change: impl FnOnce(&mut OpenModel) -> bool) {
+    fn edit(&mut self, context: &egui::Context, change: impl FnOnce(&mut OpenModel) -> bool) {
         let Some(model) = self.session.model_mut() else {
             return;
         };
         if change(model) {
             let radius = radius(model);
             self.camera.rescale(radius);
+            let context = context.clone();
+            model.start_check(move || context.request_repaint());
             self.resize.start_over();
         }
     }
@@ -260,6 +265,8 @@ impl StowBench {
                 ),
             ],
         );
+        ui.add_space(16.0);
+        self.check.show(ui, model, &mut self.camera);
         if self.tool == Tool::Resize {
             ui.add_space(16.0);
             let now = Arc::clone(model.model());
@@ -310,13 +317,19 @@ impl StowBench {
             });
             self.move_camera(ui, &response);
             if rect.width() >= 1.0 && rect.height() >= 1.0 {
+                let to_camera = self.camera.view();
+                let to_screen = self.camera.projection(rect.width() / rect.height());
                 ui.painter().add(viewport::picture(
                     rect,
                     view,
                     &visible,
-                    self.camera.view(),
-                    self.camera.projection(rect.width() / rect.height()),
+                    self.check.mark(),
+                    to_camera,
+                    to_screen,
                 ));
+                if let Some(model) = self.session.model() {
+                    self.check.draw(ui, rect, model, to_screen * to_camera);
+                }
             }
             if response.has_focus() {
                 let stroke = ui.visuals().selection.stroke;
@@ -463,8 +476,10 @@ impl eframe::App for StowBench {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let context = ui.ctx().clone();
         if self.session.update()
-            && let Some(model) = self.session.model()
+            && let Some(model) = self.session.model_mut()
         {
+            let repaint = context.clone();
+            model.start_check(move || repaint.request_repaint());
             self.camera = Camera::fitting(radius(model));
             self.resize.start_over();
             let title = text::window_title(&model.file_name);
@@ -514,12 +529,12 @@ impl eframe::App for StowBench {
         });
 
         if asked.undo {
-            self.edit(OpenModel::undo);
+            self.edit(&context, OpenModel::undo);
         } else if asked.redo {
-            self.edit(OpenModel::redo);
+            self.edit(&context, OpenModel::redo);
         } else if let Some(change) = asked.change {
             // The panel has checked that this will work.
-            self.edit(|model| model.apply(change).is_ok());
+            self.edit(&context, |model| model.apply(change).is_ok());
         }
 
         if let Some(mut window) = self.save_window.take()

@@ -4,7 +4,7 @@ StowBench is a free, open source Windows app for people with 3D printers. It ope
 
 It runs entirely on your computer. It has no account, no ads and no tracking, and it never uses the internet.
 
-> **Status: early development.** The app can open STL, OBJ and 3MF files and show them, with the colors stored in a 3MF. It can resize a model, with undo and redo, and save a copy in any of these formats. A 3MF keeps its colors. The other tools are planned, and there is no public release yet. Follow the work in the [overall spec](https://github.com/cyberautomate/stowbench/issues/1).
+> **Status: early development.** The app can open STL, OBJ and 3MF files and show them, with the colors stored in a 3MF. It checks a model for problems and shows where they are. It can resize a model, with undo and redo, and save a copy in any of these formats. A 3MF keeps its colors. The other tools are planned, and there is no public release yet. Follow the work in the [overall spec](https://github.com/cyberautomate/stowbench/issues/1).
 
 ## What the first release will do
 
@@ -29,6 +29,8 @@ The first build takes several minutes. To open a model straight away, add its na
 ```
 cargo run --release -- samples/knot.stl
 ```
+
+To see what the mesh check finds, open `samples/problems.stl`. It has one of every problem.
 
 You can also drop a file on the window, or press **Open file**. The finished program is `target/release/stowbench.exe`. It also builds on Linux for development, but only Windows is supported.
 

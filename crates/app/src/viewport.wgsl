@@ -11,7 +11,8 @@ struct View {
 const INSIDE = vec3(0.85, 0.38, 0.30);
 
 struct Point {
-    @builtin(position) screen: vec4<f32>,
+    // The same point must get the same depth when a mark is drawn over it.
+    @builtin(position) @invariant screen: vec4<f32>,
     @location(0) camera: vec3<f32>,
 }
 
@@ -41,4 +42,18 @@ fn fragment(point: Point, @builtin(front_facing) is_front: bool) -> @location(0)
     let darkness = 1.0 - max(color.r, max(color.g, color.b));
     color += 0.2 * pow(darkness, 4.0);
     return vec4(color * brightness, 1.0);
+}
+
+// The same color as the lines of a mark.
+const MARK = vec3(1.0, 0.0, 0.78);
+
+@fragment
+fn mark() -> @location(0) vec4<f32> {
+    return vec4(MARK, 0.75);
+}
+
+// Fainter, because something is in front of it.
+@fragment
+fn mark_behind() -> @location(0) vec4<f32> {
+    return vec4(MARK, 0.3);
 }
