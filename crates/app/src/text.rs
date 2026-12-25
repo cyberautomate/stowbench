@@ -88,6 +88,29 @@ pub const CONTROLS: [(&str, &str); 4] = [
 pub const VIEW_LABEL: &str = "3D view of the model";
 
 pub const DISMISS: &str = "Close";
+
+pub const ABOUT: &str = "About";
+pub const ABOUT_LICENSE: &str =
+    "Free and open source, under the GNU General Public License, version 3.";
+pub const ABOUT_OFFLINE: &str = "StowBench never uses the internet. Your models stay on this computer. To look for a new version, visit the project page.";
+pub const ABOUT_PROJECT: &str = "Project page";
+pub const ABOUT_FOLDER: &str = "Show settings folder";
+
+pub const CRASH_TITLE: &str = "Something went wrong";
+pub const CRASH_CLOSED: &str =
+    "StowBench has a fault and has to close. Your original file has not been changed.";
+pub const CRASH_STAYS: &str =
+    "StowBench has a fault, but can stay open. Save a copy of your work to be safe.";
+pub const CRASH_FOLDER: &str = "Show folder";
+pub const CRASH_NO_REPORT: &str = "A crash report could not be saved.";
+/// The start of every crash report.
+pub const CRASH_REPORT_INTRO: &str = "StowBench crash report
+
+This file is only on your computer. StowBench has not sent it anywhere, and
+nothing from your model is in it. To help fix the fault, you can add it to a
+problem report on the project page.
+
+";
 pub const ERROR_UNEXPECTED: &str =
     "Something went wrong inside StowBench while opening this file. The file has not been changed.";
 pub const ERROR_SAVE_UNEXPECTED: &str = "Something went wrong inside StowBench while saving. If there was already a file with this name, it has not been changed.";
@@ -164,6 +187,21 @@ pub fn place(at: usize, places: usize) -> String {
 
 pub fn in_part(name: &str) -> String {
     format!("In {name}")
+}
+
+pub fn version() -> String {
+    format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"))
+}
+
+pub fn opens_in_browser(address: &str) -> String {
+    format!("Opens in your browser: {address}")
+}
+
+pub fn crash_report(path: &std::path::Path) -> String {
+    format!(
+        "A crash report is saved on this computer. It has nothing from your model in it, and was not sent anywhere. You can find it here:\n\n{}",
+        path.display()
+    )
 }
 
 /// The name of a change, after "Undo" or "Redo".

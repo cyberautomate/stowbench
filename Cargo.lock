@@ -2802,6 +2802,7 @@ dependencies = [
  "eframe",
  "glam",
  "rfd",
+ "serde_json",
  "stowbench-engine",
 ]
 

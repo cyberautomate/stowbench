@@ -37,13 +37,16 @@ jobs:
       - name: Start the app and open a model
         shell: pwsh
         run: ./scripts/smoke-test.ps1
+      - name: Watch the app for network connections
+        shell: pwsh
+        run: ./scripts/offline-test.ps1
       - name: Keep the app
         uses: actions/upload-artifact@v7
         with:
           name: stowbench-windows
           path: |
             target/release/stowbench.exe
-            samples/knot.stl
+            samples/*.stl
             LICENSE
           if-no-files-found: error
       - name: Keep the picture

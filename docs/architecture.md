@@ -83,7 +83,7 @@ Most tests use one route: open a file with the engine, apply commands, and inspe
 - **Open, save, open again** must give the same model, for everything the format can hold.
 - **Any tool that makes parts** must produce parts that pass the mesh check.
 - **Damaged files** must give an explanation and never crash the app.
-- **Offline checks** confirm that nothing connects to the internet.
+- **Offline checks** confirm that nothing connects to the internet. [The privacy page](privacy.md#how-it-is-checked) explains them.
 - **Speed checks** run on generated models of 2 million triangles, the [agreed target](https://github.com/cyberautomate/stowbench/issues/9).
 - **By hand, for each release:** open saved files in real slicers, and test print the connectors.
 
