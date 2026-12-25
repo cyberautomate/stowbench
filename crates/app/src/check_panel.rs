@@ -112,7 +112,8 @@ impl CheckPanel {
         false
     }
 
-    fn choose(
+    /// Marks one place and moves the camera there.
+    pub fn choose(
         &mut self,
         findings: &Arc<Vec<Finding>>,
         found: &Finding,
@@ -167,6 +168,12 @@ impl CheckPanel {
 
     pub fn mark(&self) -> Option<&Arc<Mark>> {
         self.chosen.as_ref().map(|chosen| &chosen.mark)
+    }
+
+    /// The place of this kind that is marked.
+    pub fn chosen(&self, kind: ProblemKind) -> Option<usize> {
+        let chosen = self.chosen.as_ref()?;
+        (chosen.kind == kind).then_some(chosen.at)
     }
 
     /// Draws the lines of the mark over the picture of the model.

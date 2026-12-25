@@ -148,14 +148,26 @@ A model with only empty faces or loose pieces is still **Ready to print**, becau
 
 *Tickets: [repair](https://github.com/cyberautomate/stowbench/issues/20), [rebuild](https://github.com/cyberautomate/stowbench/issues/21)*
 
-**Repair** makes small, local fixes:
+### Repair
 
-1. Join corners that should meet.
-2. Remove empty faces.
-3. Turn flipped faces the right way.
-4. Close holes with new triangles, colored like the surface around them.
+**What you do:** choose **Repair** on the left and press the **Repair** button on the right. The app then lists what it changed, and says how many problems are left. One **Undo** takes all of it back. To try it, open `samples/problems.stl`.
 
-Loose pieces stay unless you choose to remove them. The app then lists what it changed.
+Loose pieces stay, because they can be meant to be there. The panel lists them with their sizes. Click a size to see the piece, and check the box in front of it to remove it with the next repair. **Choose tiny ones** checks every piece smaller than 1 mm in all directions.
+
+**What happens:** Repair only makes small fixes, close to where a problem is.
+
+1. It joins corners at the rim of a hole that almost meet. They have to be closer than a ten-thousandth of the part's size, which is about a hundredth of a millimetre for a 10 cm model.
+2. It removes extra faces: triangles that are there twice, walls inside the model where two solid parts touch, and small sheets that stick out of the surface or hang on by a corner. A sheet has to be less than 1% of the surface. Larger ones stay, because you would miss them.
+3. It removes empty faces. If such a face lies between two others, those are joined.
+4. It turns flipped faces the right way.
+5. It closes holes with new triangles. It looks for the way with the smallest area, so a hole in a flat side becomes flat again. On a curved surface, a large hole gets a fairly flat patch. A new triangle has the color of the surface beside it.
+6. It looks again, because fixing one thing can uncover another.
+
+Everything else stays exactly as it was, including the colors.
+
+**What it can't repair:** some problems don't have one right answer. Examples are two solid parts that touch along a single edge, a flat sheet without thickness, and a hole whose rim doesn't go all the way around. These stay in the mesh check, so you can see where they are. Many slicers handle a shared edge well.
+
+### Rebuild *(not built yet)*
 
 **Rebuild** is for models too damaged for that. StowBench divides the space around the model into tiny cubes, decides which are inside, and wraps a new surface around them. The result is closed, but details smaller than a cube become softer. You choose the cube size.
 

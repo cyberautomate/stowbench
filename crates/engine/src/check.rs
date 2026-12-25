@@ -124,7 +124,7 @@ impl MeshCheck {
             .collect();
         let (mut joints, mut open_edges, mut shared_edges) =
             surface.join(&progress.part(0.2, 0.5))?;
-        if surface.close_narrow_gaps(&open_edges, &progress.part(0.5, 0.6))? {
+        if surface.close_narrow_gaps(&open_edges, NARROW, &progress.part(0.5, 0.6))? {
             (joints, open_edges, shared_edges) = surface.join(&progress.part(0.6, 0.7))?;
         }
         let shells = surface.shells(&joints, &progress.part(0.7, 0.85))?;
@@ -168,32 +168,32 @@ impl MeshCheck {
 
 /// Gaps narrower than the size of the mesh times this are closed. That is a
 /// thousandth of a millimetre for a model of 10 cm.
-const NARROW: f64 = 1e-5;
+pub(crate) const NARROW: f64 = 1e-5;
 
 /// No other side.
-const NONE: u32 = u32::MAX;
+pub(crate) const NONE: u32 = u32::MAX;
 
 /// A mesh in which each place has only one point.
-struct Surface<'a> {
+pub(crate) struct Surface<'a> {
     mesh: &'a Mesh,
     /// The corners of every triangle. The side at position `3 * t + i` runs
     /// from corner `i` of triangle `t` to the next corner.
-    triangles: Vec<[u32; 3]>,
+    pub(crate) triangles: Vec<[u32; 3]>,
 }
 
 /// The side across every side, the sides that have none, and the edges with
 /// too many.
-type Joints = (Vec<u32>, Vec<[u32; 2]>, Vec<SharedEdge>);
+pub(crate) type Joints = (Vec<u32>, Vec<[u32; 2]>, Vec<SharedEdge>);
 
-struct SharedEdge {
-    ends: [u32; 2],
+pub(crate) struct SharedEdge {
+    pub(crate) ends: [u32; 2],
     /// The directions that its triangles face, added up.
     facing: [f64; 3],
 }
 
-struct Shells {
+pub(crate) struct Shells {
     /// Triangles that face the wrong way.
-    flipped: Vec<u32>,
+    pub(crate) flipped: Vec<u32>,
     /// One triangle of each hollow space. Those are meant to face inward.
     cavities: Vec<u32>,
 }
@@ -208,7 +208,7 @@ struct Shell {
 }
 
 impl<'a> Surface<'a> {
-    fn new(mesh: &'a Mesh) -> Self {
+    pub(crate) fn new(mesh: &'a Mesh) -> Self {
         let mut first_at: FxHashMap<[u32; 3], u32> =
             FxHashMap::with_capacity_and_hasher(mesh.points().len(), Default::default());
         let same: Vec<u32> = mesh
@@ -230,7 +230,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    fn point(&self, index: u32) -> [f64; 3] {
+    pub(crate) fn point(&self, index: u32) -> [f64; 3] {
         self.mesh.points()[index as usize].map(f64::from)
     }
 
@@ -239,31 +239,31 @@ impl<'a> Surface<'a> {
     }
 
     /// The start and end of a side.
-    fn side(&self, side: u32) -> [u32; 2] {
+    pub(crate) fn side(&self, side: u32) -> [u32; 2] {
         let corners = self.triangles[side as usize / 3];
         let at = side as usize % 3;
         [corners[at], corners[(at + 1) % 3]]
     }
 
     /// The direction a triangle faces. Its length is twice the area.
-    fn facing(&self, triangle: u32) -> [f64; 3] {
+    pub(crate) fn facing(&self, triangle: u32) -> [f64; 3] {
         let [a, b, c] = self.corners(triangle);
         cross(minus(b, a), minus(c, a))
     }
 
     /// Two corners are the same point. Such a triangle joins nothing.
-    fn is_collapsed(&self, triangle: u32) -> bool {
+    pub(crate) fn is_collapsed(&self, triangle: u32) -> bool {
         let [a, b, c] = self.triangles[triangle as usize];
         a == b || b == c || c == a
     }
 
-    fn is_empty(&self, triangle: u32) -> bool {
+    pub(crate) fn is_empty(&self, triangle: u32) -> bool {
         self.is_collapsed(triangle) || self.facing(triangle) == [0.0; 3]
     }
 
     /// Finds the triangle on the other side of every edge. Returns those, the
     /// sides that have none, and the edges with too many.
-    fn join(&self, progress: &Progress) -> Result<Joints, Cancelled> {
+    pub(crate) fn join(&self, progress: &Progress) -> Result<Joints, Cancelled> {
         let count = self.triangles.len() as u32;
         let sides = || {
             (0..count)
@@ -321,18 +321,19 @@ impl<'a> Surface<'a> {
         Ok((joints, open, shared))
     }
 
-    /// Joins the ends of open edges that are almost in the same place. Returns
-    /// false if there are none.
-    fn close_narrow_gaps(
+    /// Joins the ends of open edges that are almost in the same place: closer
+    /// than the size of the mesh times `narrow`. Returns false if there are none.
+    pub(crate) fn close_narrow_gaps(
         &mut self,
         open: &[[u32; 2]],
+        narrow: f64,
         progress: &Progress,
     ) -> Result<bool, Cancelled> {
         let Some(bounds) = self.mesh.bounds() else {
             return Ok(false);
         };
         let size = bounds.size().map(f64::from);
-        let narrow = dot(size, size).sqrt() * NARROW;
+        let narrow = dot(size, size).sqrt() * narrow;
         if narrow <= 0.0 {
             return Ok(false);
         }
@@ -376,7 +377,11 @@ impl<'a> Surface<'a> {
     }
 
     /// Follows the open edges around each hole.
-    fn holes(&self, edges: &[[u32; 2]], progress: &Progress) -> Result<Vec<Place>, Cancelled> {
+    pub(crate) fn holes(
+        &self,
+        edges: &[[u32; 2]],
+        progress: &Progress,
+    ) -> Result<Vec<Place>, Cancelled> {
         // Every edge from both of its ends. Edges that start at a point come
         // before those that end there, so that they are followed first.
         let mut ends: Vec<(u32, bool, u32)> = edges
@@ -459,7 +464,7 @@ impl<'a> Surface<'a> {
     }
 
     /// Finds which triangles face the wrong way.
-    fn shells(&self, joints: &[u32], progress: &Progress) -> Result<Shells, Cancelled> {
+    pub(crate) fn shells(&self, joints: &[u32], progress: &Progress) -> Result<Shells, Cancelled> {
         // Go from each triangle to its neighbours, and note which of them face
         // the other way than the first.
         let count = self.triangles.len();
@@ -741,14 +746,14 @@ impl<'a> Surface<'a> {
 }
 
 /// Which things are joined, directly or through others.
-struct Joined(Vec<u32>);
+pub(crate) struct Joined(Vec<u32>);
 
 impl Joined {
-    fn new(count: usize) -> Self {
+    pub(crate) fn new(count: usize) -> Self {
         Self((0..count as u32).collect())
     }
 
-    fn root(&mut self, mut index: u32) -> u32 {
+    pub(crate) fn root(&mut self, mut index: u32) -> u32 {
         while self.0[index as usize] != index {
             let above = self.0[self.0[index as usize] as usize];
             self.0[index as usize] = above;
@@ -757,7 +762,7 @@ impl Joined {
         index
     }
 
-    fn join(&mut self, a: u32, b: u32) {
+    pub(crate) fn join(&mut self, a: u32, b: u32) {
         let (a, b) = (self.root(a), self.root(b));
         // The lowest one leads, so that the order never changes.
         self.0[a.max(b) as usize] = a.min(b);
@@ -813,15 +818,15 @@ fn plus(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] + b[i])
 }
 
-fn minus(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn minus(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] - b[i])
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
