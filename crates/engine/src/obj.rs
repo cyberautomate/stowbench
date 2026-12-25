@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use crate::model::{Mesh, Model, Part, Placement};
 use crate::open::OpenError;
+use crate::progress::Progress;
 use crate::save::plain_name;
 
 struct Shape {
@@ -19,7 +20,7 @@ struct Shape {
     triangles: Vec<[u32; 3]>,
 }
 
-pub(crate) fn read(bytes: &[u8]) -> Result<Model, OpenError> {
+pub(crate) fn read(bytes: &[u8], progress: &Progress) -> Result<Model, OpenError> {
     if bytes.is_empty() {
         return Err(OpenError::Empty);
     }
@@ -34,7 +35,13 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Model, OpenError> {
     }];
     let mut face: Vec<u32> = Vec::new();
 
+    let reading = progress.part(0.0, 0.7);
+    let mut done = 0;
     for (number, line) in Lines::new(bytes) {
+        done += line.len() + 1;
+        if number.is_multiple_of(1 << 14) {
+            reading.at(done, bytes.len())?;
+        }
         let bad_line = || OpenError::BadLine { line: number };
         let line = String::from_utf8_lossy(&line);
         let whole_line = &line;
@@ -104,7 +111,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Model, OpenError> {
                 group: 0,
                 filament: None,
                 paint: None,
-                mesh: Arc::new(Mesh::from_file(triangles)?),
+                mesh: Arc::new(Mesh::from_file(triangles, &progress.part(0.7, 1.0))?),
                 name: shape.name,
                 placement: Placement::IDENTITY,
             })

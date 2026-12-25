@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
@@ -17,6 +17,10 @@ pub const SAMPLES: u16 = 4;
 
 /// The color of a model that has no colors of its own.
 const PLAIN: [f32; 4] = [0.36, 0.62, 0.90, 1.0];
+
+/// The longest list the graphics card takes, in bytes. Known once the window
+/// is there.
+static LONGEST_LIST: OnceLock<u64> = OnceLock::new();
 
 /// A model in the form the graphics card needs, centered on zero.
 pub struct ViewModel {
@@ -221,6 +225,35 @@ struct Uniforms<T> {
     kind: std::marker::PhantomData<T>,
 }
 
+/// The usual choices for drawing, but with room for the largest model that the
+/// graphics card can take. The usual limit is far lower than most have.
+///
+/// Pictures normally wait for the screen, which can't show more than about 60
+/// a second. A speed test must not wait.
+pub fn graphics_options(is_speed_test: bool) -> egui_wgpu::WgpuConfiguration {
+    let mut options = egui_wgpu::WgpuConfiguration::default();
+    if is_speed_test {
+        options.surface.present_mode = wgpu::PresentMode::AutoNoVsync;
+    }
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        let usual = Arc::clone(&setup.device_descriptor);
+        setup.device_descriptor = Arc::new(move |adapter| {
+            let mut device = usual(adapter);
+            device.required_limits.max_buffer_size = adapter.limits().max_buffer_size;
+            device
+        });
+    }
+    options
+}
+
+/// False if the graphics card has no room for the points of a mesh. Triangles
+/// don't matter, because they can be divided over several lists.
+pub fn can_show(model: &ViewModel) -> bool {
+    let longest = LONGEST_LIST.get().copied().unwrap_or(u64::MAX);
+    let mut meshes = model.meshes.iter();
+    meshes.all(|mesh| size_of_val(mesh.points.as_slice()) as u64 <= longest)
+}
+
 /// Sets up drawing. Call once, when the window is created.
 pub fn install(state: &egui_wgpu::RenderState) {
     let device = &state.device;
@@ -285,6 +318,7 @@ pub fn install(state: &egui_wgpu::RenderState) {
             cache: None,
         })
     };
+    let _ = LONGEST_LIST.set(device.limits().max_buffer_size);
     let alignment = device.limits().min_uniform_buffer_offset_alignment as usize;
     state.renderer.write().callback_resources.insert(Renderer {
         pipeline: pipeline("fragment", wgpu::CompareFunction::Less, false),

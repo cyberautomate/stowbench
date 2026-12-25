@@ -43,7 +43,11 @@ The tools are listed on the left, the model is in the middle, and the options fo
 
 **Shapes that are not part of the print:** slicer projects can hold shapes that only guide the slicer, such as support blockers and areas with other settings. StowBench leaves them out and says how many there were.
 
-**Large models:** the target is 2 million triangles, about a 100 MB STL file, on an ordinary laptop with built-in graphics and 8 GB of memory. A model that size should open in under 5 seconds and turn smoothly. Larger models still open, with a warning. *([Why this target](https://github.com/cyberautomate/stowbench/issues/9))*
+**Large models:** the target is 2 million triangles, about a 100 MB STL file, on an ordinary laptop with built-in graphics and 8 GB of memory. A model that size should open in under 5 seconds and turn smoothly. Larger models still open, with a warning. [The speed page](speed.md) has the results, and explains how to test your own computer.
+
+**Slow work:** opening, checking and saving happen in the background, so you can keep using the window. Each shows how far it is. **Cancel** stops opening or saving, and **Skip** stops the mesh check. If you cancel opening, the model that was open stays. If you cancel saving, no copy is left behind, and a file you were replacing stays as it was.
+
+**When there is not enough memory:** before opening, checking or saving a model, StowBench asks Windows for the memory it expects to need. If Windows says no, the app explains that and nothing is lost. It can't catch every case. If other programs use up the memory halfway, or the graphics card runs out, the app may still have to close.
 
 **If a file can't be opened:** the app says what is wrong and what to try next, such as downloading the file again. Whatever was open before stays open.
 
@@ -106,7 +110,7 @@ Every other tool will use the same list.
 
 *Ticket: [report mesh problems](https://github.com/cyberautomate/stowbench/issues/17)*
 
-**What you do:** nothing. It runs when you open a model, and you can keep working while it does. The result is on the right. It says **Ready to print** or **May not print correctly**, and lists what was found.
+**What you do:** nothing. It runs when you open a model, and you can keep working while it does, or press **Skip**. The result is on the right. It says **Ready to print** or **May not print correctly**, and lists what was found.
 
 Click a problem to see where it is. The view moves there, and the spot is marked in pink, also if something is in front of it. If there are more places, **Previous** and **Next** go through them. Click the problem again to remove the mark. To try it, open `samples/problems.stl`, which has one of each.
 

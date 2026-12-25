@@ -12,6 +12,7 @@ mod resize;
 mod save_window;
 mod session;
 mod settings;
+mod speed;
 mod text;
 mod viewport;
 
@@ -25,6 +26,7 @@ fn main() -> eframe::Result {
     let mut arguments = std::env::args_os().skip(1).peekable();
     // Lets anyone see what a crash report has in it.
     let is_crash_test = arguments.next_if(|a| a == "--crash-test").is_some();
+    let is_speed_test = arguments.next_if(|a| a == speed::ARGUMENT).is_some();
     let file = arguments.next().map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -34,6 +36,7 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Wgpu,
         depth_buffer: viewport::DEPTH_BITS,
         multisampling: viewport::SAMPLES,
+        wgpu_options: viewport::graphics_options(is_speed_test),
         ..Default::default()
     };
     let run = || {
@@ -41,7 +44,13 @@ fn main() -> eframe::Result {
             text::APP_NAME,
             options,
             Box::new(move |context| {
-                Ok(Box::new(app::StowBench::new(context, file, is_crash_test)?))
+                let mut app = app::StowBench::new(context, is_crash_test)?;
+                if is_speed_test {
+                    app.test_speed(&context.egui_ctx, file);
+                } else if let Some(file) = file {
+                    app.open(&context.egui_ctx, file);
+                }
+                Ok(Box::new(app))
             }),
         )
     };

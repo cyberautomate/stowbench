@@ -21,6 +21,7 @@ use std::sync::Arc;
 use crate::model::{Mesh, Model, Part, Placement, Slicer};
 use crate::open::{Note, OpenError, Opened};
 use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Paint, Spot};
+use crate::progress::Progress;
 use package::Package;
 pub(crate) use write::write;
 use xml::{ColorAt, Contents, Damaged, Object, Project, Settings};
@@ -39,8 +40,8 @@ const MOST_PARTS: usize = 10_000;
 const MOST_STEPS: usize = 100_000;
 const DEEPEST: usize = 32;
 
-pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
-    let mut package = Package::open(file)?;
+pub(crate) fn read(file: File, progress: &Progress) -> Result<Opened, OpenError> {
+    let mut package = Package::open(file, progress.part(0.0, 0.8))?;
     let main = package.main_model()?;
     let mut settings = Settings::default();
     let mut slicer = None;
@@ -91,6 +92,7 @@ pub(crate) fn read(file: File) -> Result<Opened, OpenError> {
         groups: Vec::new(),
         helpers: HashSet::new(),
         steps: 0,
+        joining: progress.part(0.8, 1.0),
     };
     let contents = assembly.file(&main)?;
     for item in &contents.build {
@@ -256,6 +258,7 @@ struct Assembly {
     /// Shapes that are not printed, by object and position in it.
     helpers: HashSet<(Address, usize)>,
     steps: usize,
+    joining: Progress,
 }
 
 impl Assembly {
@@ -368,11 +371,12 @@ impl Assembly {
             OpenError::TooLarge => error,
             _ => OpenError::DamagedPiece(file.to_owned()),
         };
+        let joining = self.joining.clone();
         let mesh = |triangles: &[[u32; 3]]| {
             let corners = triangles
                 .iter()
                 .map(|triangle| triangle.map(|index| object.points[index as usize]));
-            Mesh::from_file(corners).map(Arc::new)
+            Mesh::from_file(corners, &joining).map(Arc::new)
         };
 
         let (color, paint) = self.paint(file, contents, object);

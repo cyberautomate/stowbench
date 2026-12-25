@@ -1,4 +1,4 @@
-//! The About window, and the only two things that open another program.
+//! The About window, and everything that opens another program.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -6,7 +6,7 @@ use std::process::Command;
 
 use eframe::egui;
 
-use crate::text;
+use crate::{speed, text};
 
 /// Returns false if the person closed the window.
 pub fn show(context: &egui::Context) -> bool {
@@ -34,6 +34,15 @@ pub fn show(context: &egui::Context) -> bool {
                 .clicked()
         {
             show_folder(&folder);
+        }
+        if ui
+            .button(text::SPEED_BUTTON)
+            .on_hover_text(text::SPEED_HINT)
+            .clicked()
+            && let Ok(app) = std::env::current_exe()
+        {
+            // In a window of its own, so the open model stays as it is.
+            let _ = Command::new(app).arg(speed::ARGUMENT).spawn();
         }
         ui.add_space(12.0);
         if ui.button(text::DISMISS).clicked() {

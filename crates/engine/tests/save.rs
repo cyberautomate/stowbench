@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use common::package::{model, open};
 use stowbench_engine::{
-    FileType, Format, Loss, Model, SaveError, Slicer, losses, open_file, save_copy,
+    FileType, Format, Loss, Model, OpenError, Progress, SaveError, Slicer, losses, open_file,
+    open_file_with, save_copy, save_copy_with,
 };
 
 const FOR_ANY: [Format; 3] = [
@@ -257,4 +258,33 @@ fn knows_types_by_the_end_of_the_name() {
     assert_eq!(FileType::of(Path::new("a.3mf")), Some(FileType::ThreeMf));
     assert_eq!(FileType::of(Path::new("a.step")), None);
     assert_eq!(FileType::of(Path::new("stl")), None);
+}
+
+#[test]
+fn a_cancelled_copy_leaves_nothing_behind() {
+    let ring = Model::ring(50_000);
+    for format in FOR_ANY.into_iter().chain([Format::Stl, Format::Obj]) {
+        let folder = common::folder();
+        let path = folder.join(format!("copy.{}", format.file_type().extension()));
+        fs::write(&path, "precious").unwrap();
+        let progress = Progress::default();
+        progress.cancel();
+        let result = save_copy_with(&ring, &path, format, true, &progress);
+        assert!(matches!(result, Err(SaveError::Cancelled)), "{result:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"precious");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+
+        // And one that is not cancelled gets to the end.
+        let progress = Progress::default();
+        save_copy_with(&ring, &path, format, true, &progress).unwrap();
+        assert!(progress.share() > 0.9, "{}", progress.share());
+
+        let progress = Progress::default();
+        open_file_with(&path, &progress).unwrap();
+        assert!(progress.share() > 0.9, "{}", progress.share());
+        progress.cancel();
+        let result = open_file_with(&path, &progress);
+        assert!(matches!(result, Err(OpenError::Cancelled)), "{result:?}");
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

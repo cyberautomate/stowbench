@@ -1,9 +1,11 @@
 use std::fmt;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::model::{Model, Part, Placement};
+use crate::progress::{Progress, Watched, expect_memory};
 use crate::{obj, stl, threemf};
 
 /// A type of file that StowBench can open and save.
@@ -131,6 +133,8 @@ pub enum OpenError {
     Locked,
     /// A 3MF would unpack to an unreasonable size.
     Suspicious,
+    /// The person asked to stop.
+    Cancelled,
 }
 
 impl fmt::Display for OpenError {
@@ -206,6 +210,7 @@ impl fmt::Display for OpenError {
                 f,
                 "The file would unpack to an unreasonable size. It may be damaged, or made to cause harm, so StowBench stopped."
             ),
+            Self::Cancelled => write!(f, "Opening was cancelled."),
         }
     }
 }
@@ -221,8 +226,13 @@ impl std::error::Error for OpenError {
 
 /// Opens a model file. The type is chosen by the end of the file name.
 pub fn open_file(path: &Path) -> Result<Opened, OpenError> {
+    open_file_with(path, &Progress::default())
+}
+
+/// Does the same as [`open_file`], but says how far it is and can be cancelled.
+pub fn open_file_with(path: &Path, progress: &Progress) -> Result<Opened, OpenError> {
     let file_type = FileType::of(path).ok_or(OpenError::UnsupportedType)?;
-    let mut opened = read(path, file_type)?;
+    let mut opened = read(path, file_type, progress)?;
     let name = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -232,13 +242,37 @@ pub fn open_file(path: &Path) -> Result<Opened, OpenError> {
 }
 
 /// Reads a file, whatever its name ends in. Some parts may have no name.
-pub(crate) fn read(path: &Path, file_type: FileType) -> Result<Opened, OpenError> {
-    let whole = || std::fs::read(path).map_err(OpenError::Unreadable);
+pub(crate) fn read(
+    path: &Path,
+    file_type: FileType,
+    progress: &Progress,
+) -> Result<Opened, OpenError> {
+    let result = read_any(path, file_type, progress);
+    // Stopping in the middle of a file can look like damage.
+    progress.at(0, 1)?;
+    result
+}
+
+/// Reads the whole file into memory.
+fn read_bytes(path: &Path, progress: &Progress) -> io::Result<Vec<u8>> {
+    let file = File::open(path)?;
+    let length = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    // The model needs about twice as much as the file, and is put together
+    // while the file is still in memory.
+    expect_memory(length.saturating_mul(3))?;
+    let mut bytes = Vec::with_capacity(length);
+    Watched::new(file, progress.clone(), length).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn read_any(path: &Path, file_type: FileType, progress: &Progress) -> Result<Opened, OpenError> {
+    let whole = || read_bytes(path, &progress.part(0.0, 0.2)).map_err(OpenError::Unreadable);
+    let rest = progress.part(0.2, 1.0);
     let opened = match file_type {
         FileType::Stl => {
             let part = Part {
                 name: String::new(),
-                mesh: Arc::new(stl::read(&whole()?)?),
+                mesh: Arc::new(stl::read(&whole()?, &rest)?),
                 placement: Placement::IDENTITY,
                 group: 0,
                 filament: None,
@@ -256,12 +290,12 @@ pub(crate) fn read(path: &Path, file_type: FileType) -> Result<Opened, OpenError
             }
         }
         FileType::Obj => Opened {
-            model: obj::read(&whole()?)?,
+            model: obj::read(&whole()?, &rest)?,
             notes: vec![Note::NoUnit],
         },
         FileType::ThreeMf => {
-            let file = std::fs::File::open(path).map_err(OpenError::Unreadable)?;
-            threemf::read(file)?
+            let file = File::open(path).map_err(OpenError::Unreadable)?;
+            threemf::read(file, progress)?
         }
     };
     if opened.model.triangle_count() == 0 {

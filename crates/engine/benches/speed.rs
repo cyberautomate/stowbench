@@ -1,0 +1,179 @@
+//! Measures how long the slow jobs take with a large model, and how much
+//! memory they need. Run it with `cargo bench --bench speed`.
+//!
+//! It makes its own model, a ring with a rippled surface. The usual size is 2
+//! million triangles, the most that StowBench promises to handle smoothly. Add
+//! `-- 500000` for another size. With `-- --limits`, it fails if something
+//! takes longer than promised.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use stowbench_engine::{Command, Format, History, MeshCheck, Model, Slicer, open_file, save_copy};
+
+/// Opening must stay under this many seconds.
+const MOST_SECONDS: f64 = 5.0;
+/// An ordinary laptop has 8 GB, and Windows needs a good part of that.
+const MOST_MEGABYTES: usize = 2000;
+
+/// Keeps count of the memory in use.
+struct Counting;
+
+static NOW: AtomicUsize = AtomicUsize::new(0);
+static MOST: AtomicUsize = AtomicUsize::new(0);
+
+#[global_allocator]
+static MEMORY: Counting = Counting;
+
+// SAFETY: every call goes on to the usual allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let now = NOW.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+        MOST.fetch_max(now, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, place: *mut u8, layout: Layout) {
+        NOW.fetch_sub(layout.size(), Ordering::Relaxed);
+        unsafe { System.dealloc(place, layout) }
+    }
+}
+
+struct Results {
+    table: String,
+    has_limits: bool,
+    problems: Vec<String>,
+}
+
+impl Results {
+    /// Runs a job and writes down how it went.
+    fn measure<T>(&mut self, name: &str, job: impl FnOnce() -> T) -> T {
+        let before = NOW.load(Ordering::Relaxed);
+        MOST.store(before, Ordering::Relaxed);
+        let start = Instant::now();
+        let result = job();
+        let seconds = start.elapsed().as_secs_f64();
+        let megabytes = (MOST.load(Ordering::Relaxed) - before) / 1_000_000;
+        let _ = writeln!(self.table, "| {name} | {seconds:.2} s | {megabytes} MB |");
+        if self.has_limits && (seconds > MOST_SECONDS || megabytes > MOST_MEGABYTES) {
+            self.problems
+                .push(format!("{name} took {seconds:.2} s and {megabytes} MB"));
+        }
+        result
+    }
+}
+
+/// Writes the ring as a text file that StowBench did not make: an OBJ, or the
+/// main piece of a 3MF with paint on a quarter of it.
+fn text(ring: &Model, is_3mf: bool) -> String {
+    let mesh = &ring.parts[0].mesh;
+    let (points, corners) = (mesh.points(), mesh.triangles());
+    let mut text = String::new();
+    if !is_3mf {
+        for [x, y, z] in points {
+            let _ = writeln!(text, "v {x:.5} {y:.5} {z:.5}");
+        }
+        for [a, b, c] in corners {
+            let _ = writeln!(text, "f {} {} {}", a + 1, b + 1, c + 1);
+        }
+        return text;
+    }
+    text += r#"<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices>"#;
+    for [x, y, z] in points {
+        let _ = writeln!(text, r#"<vertex x="{x:.5}" y="{y:.5}" z="{z:.5}"/>"#);
+    }
+    text += "</vertices><triangles>";
+    for (index, [a, b, c]) in corners.iter().enumerate() {
+        let paint = match index % 16 {
+            0..3 => r#" paint_color="8""#,
+            3 => r#" paint_color="84848484803""#,
+            _ => "",
+        };
+        let _ = writeln!(text, r#"<triangle v1="{a}" v2="{b}" v3="{c}"{paint}/>"#);
+    }
+    text +=
+        r#"</triangles></mesh></object></resources><build><item objectid="1"/></build></model>"#;
+    text
+}
+
+fn write_3mf(path: &Path, main: &str) {
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    let relations = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="r" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>"#;
+    let colors = r##"{"filament_colour": ["#FF0000", "#00FF00"]}"##;
+    for (name, contents) in [
+        ("_rels/.rels", relations),
+        ("Metadata/project_settings.config", colors),
+        ("3D/3dmodel.model", main),
+    ] {
+        archive.start_file(name, options).unwrap();
+        archive.write_all(contents.as_bytes()).unwrap();
+    }
+    archive.finish().unwrap();
+}
+
+fn main() {
+    let mut triangles = 2_000_000;
+    let mut has_limits = false;
+    for argument in std::env::args().skip(1) {
+        match argument.as_str() {
+            "--limits" => has_limits = true,
+            // Cargo adds this one.
+            "--bench" => {}
+            number => triangles = number.parse().expect("a number of triangles"),
+        }
+    }
+    let folder = std::env::temp_dir().join(format!("stowbench-speed-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = |name: &str| -> PathBuf { folder.join(name) };
+    let ring = Model::ring(triangles);
+    std::fs::write(file("source.obj"), text(&ring, false)).unwrap();
+    write_3mf(&file("painted.3mf"), &text(&ring, true));
+    drop(ring);
+
+    let mut results = Results {
+        table: String::from("| Job | Time | Memory set aside |\n|---|---|---|\n"),
+        has_limits,
+        problems: Vec::new(),
+    };
+    let open = |path: PathBuf| -> Model { open_file(&path).unwrap().model };
+    let model = results.measure("Open an OBJ", || open(file("source.obj")));
+    let triangles = model.triangle_count();
+    let check = results.measure("Mesh check", || {
+        MeshCheck::of(&model.parts[0].mesh).unwrap()
+    });
+    assert!(check.problems.is_empty(), "{:?}", check.problems[0].kind);
+    let bambu = Format::ThreeMf(Some(Slicer::Bambu));
+    for (name, format, path) in [
+        ("Save as STL", Format::Stl, "copy.stl"),
+        ("Save as OBJ", Format::Obj, "copy.obj"),
+        ("Save as 3MF", bambu, "copy.3mf"),
+    ] {
+        results.measure(name, || {
+            save_copy(&model, &file(path), format, true).unwrap()
+        });
+    }
+    drop(model);
+    results.measure("Open an STL", || drop(open(file("copy.stl"))));
+    results.measure("Open a 3MF", || drop(open(file("copy.3mf"))));
+    let painted = results.measure("Open a painted 3MF", || open(file("painted.3mf")));
+    results.measure("Save as a painted 3MF", || {
+        save_copy(&painted, &file("copy.3mf"), bambu, true).unwrap();
+    });
+    let mut history = History::new(painted);
+    results.measure("Resize", || {
+        history.apply(Command::Resize([2.0; 3])).unwrap()
+    });
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    println!("{triangles} triangles\n\n{}", results.table);
+    assert!(
+        results.problems.is_empty(),
+        "The limit is {MOST_SECONDS} s and {MOST_MEGABYTES} MB:\n{}",
+        results.problems.join("\n")
+    );
+}

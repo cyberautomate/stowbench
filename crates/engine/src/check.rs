@@ -7,6 +7,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::model::{Bounds, Mesh};
+use crate::progress::{Cancelled, Progress, expect_memory};
 
 /// The result of checking a [`Mesh`].
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -85,19 +86,48 @@ impl Place {
     }
 }
 
+/// Why there is no result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckError {
+    /// The person asked to stop.
+    Cancelled,
+    OutOfMemory,
+}
+
+/// A little more than the check needs for a model without many problems.
+const BYTES_FOR_EACH_TRIANGLE: usize = 80;
+
 impl MeshCheck {
-    pub fn of(mesh: &Mesh) -> Self {
+    pub fn of(mesh: &Mesh) -> Result<Self, CheckError> {
+        Self::of_with(mesh, &Progress::default())
+    }
+
+    /// Does the same as [`MeshCheck::of`], but says how far it is and can be
+    /// cancelled.
+    pub fn of_with(mesh: &Mesh, progress: &Progress) -> Result<Self, CheckError> {
+        expect_memory(
+            mesh.triangles()
+                .len()
+                .saturating_mul(BYTES_FOR_EACH_TRIANGLE),
+        )
+        .map_err(|_| CheckError::OutOfMemory)?;
+        Self::find(mesh, progress).map_err(|Cancelled| CheckError::Cancelled)
+    }
+
+    fn find(mesh: &Mesh, progress: &Progress) -> Result<Self, Cancelled> {
         let mut surface = Surface::new(mesh);
+        progress.at(15, 100)?;
         // Closing gaps can flatten a tiny triangle, which is no fault of the
         // file, so look for empty faces first.
         let empty: Vec<u32> = (0..surface.triangles.len() as u32)
             .filter(|&triangle| surface.is_empty(triangle))
             .collect();
-        let (mut joints, mut open_edges, mut shared_edges) = surface.join();
-        if surface.close_narrow_gaps(&open_edges) {
-            (joints, open_edges, shared_edges) = surface.join();
+        let (mut joints, mut open_edges, mut shared_edges) =
+            surface.join(&progress.part(0.2, 0.5))?;
+        if surface.close_narrow_gaps(&open_edges, &progress.part(0.5, 0.6))? {
+            (joints, open_edges, shared_edges) = surface.join(&progress.part(0.6, 0.7))?;
         }
-        let shells = surface.shells(&joints);
+        let shells = surface.shells(&joints, &progress.part(0.7, 0.85))?;
         let mut problems = Vec::new();
         let mut found = |kind, count, places: Vec<Place>| {
             if count > 0 {
@@ -109,22 +139,25 @@ impl MeshCheck {
             }
         };
 
-        let holes = surface.holes(&open_edges);
+        let holes = surface.holes(&open_edges, progress)?;
         found(ProblemKind::Hole, holes.len(), holes);
+        progress.at(85, 100)?;
 
         let flipped = shells.flipped;
         let places = surface.places_of_triangles(&flipped);
         found(ProblemKind::FlippedFace, flipped.len(), places);
+        progress.at(85, 100)?;
 
         let places = surface.places_of_edges(&shared_edges);
         found(ProblemKind::SharedEdge, shared_edges.len(), places);
+        progress.at(85, 100)?;
 
         let places = surface.places_of_triangles(&empty);
         found(ProblemKind::EmptyFace, empty.len(), places);
 
-        let pieces = surface.loose_pieces(&shells.cavities);
+        let pieces = surface.loose_pieces(&shells.cavities, &progress.part(0.85, 1.0))?;
         found(ProblemKind::LoosePiece, pieces.len(), pieces);
-        Self { problems }
+        Ok(Self { problems })
     }
 
     /// True if nothing was found that can make a print go wrong.
@@ -147,6 +180,10 @@ struct Surface<'a> {
     /// from corner `i` of triangle `t` to the next corner.
     triangles: Vec<[u32; 3]>,
 }
+
+/// The side across every side, the sides that have none, and the edges with
+/// too many.
+type Joints = (Vec<u32>, Vec<[u32; 2]>, Vec<SharedEdge>);
 
 struct SharedEdge {
     ends: [u32; 2],
@@ -226,7 +263,7 @@ impl<'a> Surface<'a> {
 
     /// Finds the triangle on the other side of every edge. Returns those, the
     /// sides that have none, and the edges with too many.
-    fn join(&self) -> (Vec<u32>, Vec<[u32; 2]>, Vec<SharedEdge>) {
+    fn join(&self, progress: &Progress) -> Result<Joints, Cancelled> {
         let count = self.triangles.len() as u32;
         let sides = || {
             (0..count)
@@ -240,6 +277,7 @@ impl<'a> Surface<'a> {
             let [a, b] = self.side(side);
             starts[a.min(b) as usize + 1] += 1;
         }
+        progress.at(1, 6)?;
         for index in 1..starts.len() {
             starts[index] += starts[index - 1];
         }
@@ -251,11 +289,14 @@ impl<'a> Surface<'a> {
             grouped[*place as usize] = (a.max(b), side);
             *place += 1;
         }
+        progress.at(3, 6)?;
 
         let mut joints = vec![NONE; self.triangles.len() * 3];
         let mut open = Vec::new();
         let mut shared = Vec::new();
+        let progress = progress.part(0.5, 1.0);
         for (low, range) in starts.windows(2).enumerate() {
+            progress.step(low, starts.len())?;
             let group = &mut grouped[range[0] as usize..range[1] as usize];
             group.sort_unstable();
             for edge in group.chunk_by(|a, b| a.0 == b.0) {
@@ -277,19 +318,23 @@ impl<'a> Surface<'a> {
                 }
             }
         }
-        (joints, open, shared)
+        Ok((joints, open, shared))
     }
 
     /// Joins the ends of open edges that are almost in the same place. Returns
     /// false if there are none.
-    fn close_narrow_gaps(&mut self, open: &[[u32; 2]]) -> bool {
+    fn close_narrow_gaps(
+        &mut self,
+        open: &[[u32; 2]],
+        progress: &Progress,
+    ) -> Result<bool, Cancelled> {
         let Some(bounds) = self.mesh.bounds() else {
-            return false;
+            return Ok(false);
         };
         let size = bounds.size().map(f64::from);
         let narrow = dot(size, size).sqrt() * NARROW;
         if narrow <= 0.0 {
-            return false;
+            return Ok(false);
         }
         let mut ends = open.as_flattened().to_vec();
         ends.sort_unstable();
@@ -300,6 +345,7 @@ impl<'a> Surface<'a> {
         let mut joined = Joined::new(ends.len());
         let mut is_changed = false;
         for (index, &end) in ends.iter().enumerate() {
+            progress.step(index, ends.len())?;
             let point = self.point(end);
             let home = point.map(|value| (value / narrow).floor() as i64);
             for step in 0..27 {
@@ -326,11 +372,11 @@ impl<'a> Surface<'a> {
                 *corner = *same.get(corner).unwrap_or(corner);
             }
         }
-        is_changed
+        Ok(is_changed)
     }
 
     /// Follows the open edges around each hole.
-    fn holes(&self, edges: &[[u32; 2]]) -> Vec<Place> {
+    fn holes(&self, edges: &[[u32; 2]], progress: &Progress) -> Result<Vec<Place>, Cancelled> {
         // Every edge from both of its ends. Edges that start at a point come
         // before those that end there, so that they are followed first.
         let mut ends: Vec<(u32, bool, u32)> = edges
@@ -359,7 +405,11 @@ impl<'a> Surface<'a> {
         let mut holes = Vec::new();
         let mut path: Vec<u32> = Vec::new();
         let mut position: FxHashMap<u32, usize> = FxHashMap::default();
-        for &[start, _] in edges {
+        for (index, &[start, _]) in edges.iter().enumerate() {
+            // How many there are says little about the time that is left.
+            if index.is_multiple_of(1 << 14) {
+                progress.at(0, 1)?;
+            }
             let mut point = start;
             position.insert(point, 0);
             while let Some(edge) = next_from(point) {
@@ -389,7 +439,7 @@ impl<'a> Surface<'a> {
             }
             position.clear();
         }
-        holes
+        Ok(holes)
     }
 
     fn hole(&self, edges: &[[u32; 2]], around: &[u32]) -> Place {
@@ -409,7 +459,7 @@ impl<'a> Surface<'a> {
     }
 
     /// Finds which triangles face the wrong way.
-    fn shells(&self, joints: &[u32]) -> Shells {
+    fn shells(&self, joints: &[u32], progress: &Progress) -> Result<Shells, Cancelled> {
         // Go from each triangle to its neighbours, and note which of them face
         // the other way than the first.
         let count = self.triangles.len();
@@ -429,6 +479,7 @@ impl<'a> Surface<'a> {
             let mut is_closed = true;
             let mut is_twisted = false;
             while let Some(&triangle) = order.get(at) {
+                progress.step(at, count)?;
                 at += 1;
                 for side in 3 * triangle..3 * triangle + 3 {
                     let other = joints[side as usize];
@@ -468,7 +519,7 @@ impl<'a> Surface<'a> {
             });
         }
 
-        let is_hollow = self.are_hollows(&shells, &order);
+        let is_hollow = self.are_hollows(&shells, &order, progress)?;
         let mut cavities = Vec::new();
         for (index, shell) in shells.iter().enumerate() {
             if is_hollow.contains(&index) {
@@ -483,7 +534,7 @@ impl<'a> Surface<'a> {
         }
         flipped.sort_unstable();
         flipped.dedup();
-        Shells { flipped, cavities }
+        Ok(Shells { flipped, cavities })
     }
 
     /// True if most triangles of a shell face its inside.
@@ -535,7 +586,12 @@ impl<'a> Surface<'a> {
 
     /// Which of the inward shells are hollow spaces inside another shell. Those
     /// face the right way.
-    fn are_hollows(&self, shells: &[Shell], order: &[u32]) -> rustc_hash::FxHashSet<usize> {
+    fn are_hollows(
+        &self,
+        shells: &[Shell],
+        order: &[u32],
+        progress: &Progress,
+    ) -> Result<rustc_hash::FxHashSet<usize>, Cancelled> {
         // Look straight up from a point on each shell, and count how often
         // that enters and leaves the others.
         struct Look {
@@ -556,12 +612,13 @@ impl<'a> Surface<'a> {
             }
         }
         if looks.is_empty() || shells.len() == 1 {
-            return Default::default();
+            return Ok(Default::default());
         }
         looks.sort_by(|a, b| a.from[0].total_cmp(&b.from[0]));
         for (index, shell) in shells.iter().enumerate() {
-            for &triangle in &order[shell.range.clone()] {
-                let corners = self.corners(triangle);
+            for at in shell.range.clone() {
+                progress.step(at, order.len())?;
+                let corners = self.corners(order[at]);
                 let low = corners.iter().map(|c| c[0]).fold(f64::MAX, f64::min);
                 let high = corners.iter().map(|c| c[0]).fold(f64::MIN, f64::max);
                 let first = looks.partition_point(|look| look.from[0] < low);
@@ -575,18 +632,17 @@ impl<'a> Surface<'a> {
                 }
             }
         }
-        looks
-            .iter()
-            .filter(|look| look.turns != 0)
-            .map(|look| look.shell)
-            .collect()
+        let hollows = looks.iter().filter(|look| look.turns != 0);
+        Ok(hollows.map(|look| look.shell).collect())
     }
 
     /// Every section that is not joined to the largest one, not even at a
     /// point.
-    fn loose_pieces(&self, cavities: &[u32]) -> Vec<Place> {
+    fn loose_pieces(&self, cavities: &[u32], progress: &Progress) -> Result<Vec<Place>, Cancelled> {
+        let count = self.triangles.len();
         let mut joined = Joined::new(self.mesh.points().len());
         for (index, &[a, b, c]) in self.triangles.iter().enumerate() {
+            progress.step(index, 2 * count)?;
             if !self.is_collapsed(index as u32) {
                 joined.join(a, b);
                 joined.join(b, c);
@@ -598,7 +654,8 @@ impl<'a> Surface<'a> {
         }
         let mut pieces: Vec<Piece> = Vec::new();
         let mut piece_of: FxHashMap<u32, usize> = FxHashMap::default();
-        for index in 0..self.triangles.len() as u32 {
+        for index in 0..count as u32 {
+            progress.step(count + index as usize, 2 * count)?;
             if self.is_empty(index) {
                 continue;
             }
@@ -644,7 +701,7 @@ impl<'a> Surface<'a> {
         if let Some(largest) = largest {
             places.remove(largest);
         }
-        places
+        Ok(places)
     }
 
     /// Puts triangles that touch in one place.

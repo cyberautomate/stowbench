@@ -11,6 +11,7 @@ use std::io::{self, Write};
 
 use crate::model::{Mesh, Model};
 use crate::open::OpenError;
+use crate::progress::Progress;
 use crate::save::placed_triangles;
 
 const HEADER: usize = 80;
@@ -19,7 +20,7 @@ const RECORD: usize = 50;
 
 type Triangle = [[f32; 3]; 3];
 
-pub(crate) fn read(bytes: &[u8]) -> Result<Mesh, OpenError> {
+pub(crate) fn read(bytes: &[u8], progress: &Progress) -> Result<Mesh, OpenError> {
     if bytes.is_empty() {
         return Err(OpenError::Empty);
     }
@@ -28,15 +29,17 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Mesh, OpenError> {
     // so the length is a better guide than the first word.
     let count = binary_count(bytes);
     if count.is_some_and(|count| binary_length(count) == bytes.len() as u64) {
-        return read_binary(bytes);
+        return read_binary(bytes, progress);
     }
     if looks_like_text(bytes) {
-        return read_text(bytes);
+        return read_text(bytes, progress);
     }
     // Neither kind fits exactly. Treat it as binary only if there is no sign
     // of it being some other kind of file.
     match count {
-        Some(count) if binary_length(count) < bytes.len() as u64 && count > 0 => read_binary(bytes),
+        Some(count) if binary_length(count) < bytes.len() as u64 && count > 0 => {
+            read_binary(bytes, progress)
+        }
         Some(count) if bytes.len() >= START + RECORD => {
             let found = (bytes.len() - START) / RECORD;
             // A wildly larger count means these bytes were never a count.
@@ -63,7 +66,7 @@ fn binary_length(count: u32) -> u64 {
 }
 
 /// Expects the caller to have checked that every triangle is there.
-fn read_binary(bytes: &[u8]) -> Result<Mesh, OpenError> {
+fn read_binary(bytes: &[u8], progress: &Progress) -> Result<Mesh, OpenError> {
     let count = binary_count(bytes).ok_or(OpenError::WrongType)? as usize;
     let records = &bytes[START..START + count * RECORD];
     let number = |record: &[u8], at: usize| {
@@ -75,7 +78,7 @@ fn read_binary(bytes: &[u8]) -> Result<Mesh, OpenError> {
             std::array::from_fn(|axis| number(record, 12 + corner * 12 + axis * 4))
         })
     });
-    Mesh::from_file(triangles)
+    Mesh::from_file(triangles, progress)
 }
 
 fn looks_like_text(bytes: &[u8]) -> bool {
@@ -84,13 +87,19 @@ fn looks_like_text(bytes: &[u8]) -> bool {
     start.starts_with("solid") && !bytes[..bytes.len().min(1024)].contains(&0)
 }
 
-fn read_text(bytes: &[u8]) -> Result<Mesh, OpenError> {
+fn read_text(bytes: &[u8], progress: &Progress) -> Result<Mesh, OpenError> {
     let mut triangles: Vec<Triangle> = Vec::new();
     let mut corners: Vec<[f32; 3]> = Vec::with_capacity(3);
     let mut in_facet = false;
     let mut in_solid = false;
 
+    let reading = progress.part(0.0, 0.7);
+    let mut done = 0;
     for (index, line) in bytes.split(|&byte| byte == b'\n').enumerate() {
+        done += line.len() + 1;
+        if index.is_multiple_of(1 << 14) {
+            reading.at(done, bytes.len())?;
+        }
         let bad_line = || OpenError::BadLine { line: index + 1 };
         // Names can be in any encoding, but the words that matter are ASCII.
         let line = String::from_utf8_lossy(line);
@@ -127,7 +136,7 @@ fn read_text(bytes: &[u8]) -> Result<Mesh, OpenError> {
     if in_facet || in_solid {
         return Err(OpenError::Unfinished);
     }
-    Mesh::from_file(triangles.into_iter())
+    Mesh::from_file(triangles.into_iter(), &progress.part(0.7, 1.0))
 }
 
 /// Writes a binary file with every part where it sits in the model.

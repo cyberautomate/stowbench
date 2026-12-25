@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::model::{Model, Part, Placement, Slicer};
-use crate::open::{FileType, read};
+use crate::open::{FileType, OpenError, read};
 use crate::paint::{FilamentNumber, Spot};
+use crate::progress::{Progress, Watched};
 use crate::{obj, stl, threemf};
 
 /// What to save a copy as.
@@ -104,6 +105,8 @@ pub enum SaveError {
     AlreadyThere,
     /// The copy was written, but opening it did not give the same model.
     NotTheSame,
+    /// The person asked to stop.
+    Cancelled,
 }
 
 impl fmt::Display for SaveError {
@@ -124,6 +127,10 @@ impl fmt::Display for SaveError {
                         "This drive can't be written to. Save the copy somewhere else."
                     )
                 }
+                io::ErrorKind::OutOfMemory => write!(
+                    f,
+                    "There is not enough free memory to save this model. Close some other programs and try again."
+                ),
                 io::ErrorKind::PermissionDenied => write!(
                     f,
                     "Windows did not allow StowBench to save here. The file may be open in another program, or the folder may be protected. Close the other program, or save the copy somewhere else."
@@ -138,6 +145,7 @@ impl fmt::Display for SaveError {
                 f,
                 "StowBench checked the copy and found that it does not match the model, so it was not kept. Try another type of file."
             ),
+            Self::Cancelled => write!(f, "Saving was cancelled."),
         }
     }
 }
@@ -164,6 +172,44 @@ pub fn save_copy(
     format: Format,
     may_replace: bool,
 ) -> Result<(), SaveError> {
+    save_copy_with(model, path, format, may_replace, &Progress::default())
+}
+
+/// Does the same as [`save_copy`], but says how far it is and can be cancelled.
+/// Nothing is left behind if it is.
+pub fn save_copy_with(
+    model: &Model,
+    path: &Path,
+    format: Format,
+    may_replace: bool,
+    progress: &Progress,
+) -> Result<(), SaveError> {
+    let result = save(model, path, format, may_replace, progress);
+    match result {
+        // Stopping halfway can look like a problem with the disk.
+        Err(_) if progress.is_cancelled() => Err(SaveError::Cancelled),
+        result => result,
+    }
+}
+
+/// About how long the file will be.
+fn expected_length(model: &Model, format: Format) -> usize {
+    let for_each_triangle = match format {
+        Format::Stl => 50,
+        Format::Obj => 40,
+        // Packed
+        Format::ThreeMf(_) => 14,
+    };
+    model.triangle_count() * for_each_triangle
+}
+
+fn save(
+    model: &Model,
+    path: &Path,
+    format: Format,
+    may_replace: bool,
+    progress: &Progress,
+) -> Result<(), SaveError> {
     // If the name is a link, replace the file it leads to and keep the link.
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     if !may_replace && path.exists() {
@@ -173,6 +219,11 @@ pub fn save_copy(
     let folder = path.parent().unwrap_or(Path::new(""));
     let (temporary, file) = Temporary::new(folder).map_err(SaveError::NotWritten)?;
 
+    let file = Watched::new(
+        file,
+        progress.part(0.0, 0.6),
+        expected_length(model, format),
+    );
     let mut file = BufWriter::with_capacity(1 << 20, file);
     match format {
         Format::Stl => stl::write(model, &mut file),
@@ -182,14 +233,20 @@ pub fn save_copy(
     .and_then(|()| file.into_inner().map_err(io::IntoInnerError::into_error))
     // Without this, a power cut could leave a file with the right name and
     // nothing in it.
-    .and_then(|file| file.sync_all())
+    .and_then(|file| file.into_inner().sync_all())
     .map_err(SaveError::NotWritten)?;
 
-    let copy = read(&temporary.0, format.file_type()).map_err(|_| SaveError::NotTheSame)?;
+    let copy = read(&temporary.0, format.file_type(), &progress.part(0.6, 0.95));
+    let copy = copy.map_err(|error| match error {
+        OpenError::Unreadable(error) => SaveError::NotWritten(error),
+        _ => SaveError::NotTheSame,
+    })?;
     if !is_same_shape(model, &copy.model) || !has_same_colors(model, &copy.model, format) {
         return Err(SaveError::NotTheSame);
     }
     drop(copy);
+    // The last chance to stop. After this, the copy is there.
+    progress.at(1, 1).map_err(|_| SaveError::Cancelled)?;
     if !may_replace && path.exists() {
         return Err(SaveError::AlreadyThere);
     }

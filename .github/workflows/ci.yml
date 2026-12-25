@@ -40,6 +40,9 @@ jobs:
       - name: Watch the app for network connections
         shell: pwsh
         run: ./scripts/offline-test.ps1
+      - name: Measure the speed
+        shell: pwsh
+        run: ./scripts/speed-test.ps1
       - name: Keep the app
         uses: actions/upload-artifact@v7
         with:

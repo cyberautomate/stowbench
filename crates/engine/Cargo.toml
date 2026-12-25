@@ -15,3 +15,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 
 [dev-dependencies]
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[[bench]]
+name = "speed"
+harness = false

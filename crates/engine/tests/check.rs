@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use stowbench_engine::{Mesh, MeshCheck, ProblemKind, open_file};
+use stowbench_engine::{CheckError, Mesh, MeshCheck, Model, ProblemKind, Progress, open_file};
 
 type Triangle = [[f32; 3]; 3];
 
@@ -55,7 +55,7 @@ fn mesh(name: &str, triangles: &[Triangle]) -> Mesh {
 }
 
 fn check(name: &str, triangles: &[Triangle]) -> MeshCheck {
-    MeshCheck::of(&mesh(name, triangles))
+    MeshCheck::of(&mesh(name, triangles)).unwrap()
 }
 
 fn counts(check: &MeshCheck) -> Vec<(ProblemKind, usize, usize)> {
@@ -104,7 +104,7 @@ fn flipped_faces_are_found() {
     let mut triangles = cube([0.0; 3], 10.0);
     triangles[0] = turned(vec![triangles[0]])[0];
     let mesh = mesh("one", &triangles);
-    let found = MeshCheck::of(&mesh);
+    let found = MeshCheck::of(&mesh).unwrap();
     assert_eq!(counts(&found), [(ProblemKind::FlippedFace, 1, 1)]);
     let place = &found.problems[0].places[0];
     assert_eq!(place.triangles, [0]);
@@ -207,7 +207,7 @@ fn points_listed_twice_still_join() {
     fs::write(&path, text).unwrap();
     let model = open_file(&path).unwrap().model;
     fs::remove_file(path).unwrap();
-    assert_eq!(counts(&MeshCheck::of(&model.parts[0].mesh)), []);
+    assert_eq!(counts(&MeshCheck::of(&model.parts[0].mesh).unwrap()), []);
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn gaps_too_narrow_to_print_are_not_holes() {
     // Rounding left gaps far smaller than an atom in this file.
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/knot.stl");
     let model = open_file(path.as_ref()).unwrap().model;
-    assert_eq!(counts(&MeshCheck::of(&model.parts[0].mesh)), []);
+    assert_eq!(counts(&MeshCheck::of(&model.parts[0].mesh).unwrap()), []);
 }
 
 #[test]
@@ -259,5 +259,24 @@ fn the_sample_with_problems_has_one_of_each() {
         (ProblemKind::EmptyFace, 1, 1),
         (ProblemKind::LoosePiece, 1, 1),
     ];
-    assert_eq!(counts(&MeshCheck::of(&model.parts[0].mesh)), expected);
+    assert_eq!(
+        counts(&MeshCheck::of(&model.parts[0].mesh).unwrap()),
+        expected
+    );
+}
+
+#[test]
+fn can_be_cancelled() {
+    let model = Model::ring(50_000);
+    let mesh = &model.parts[0].mesh;
+    let progress = Progress::default();
+    assert_eq!(
+        MeshCheck::of_with(mesh, &progress),
+        Ok(MeshCheck::default())
+    );
+    assert!(progress.share() > 0.8, "{}", progress.share());
+
+    progress.cancel();
+    let result = MeshCheck::of_with(mesh, &progress);
+    assert_eq!(result, Err(CheckError::Cancelled));
 }
