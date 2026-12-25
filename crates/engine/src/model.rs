@@ -167,6 +167,17 @@ impl Placement {
         })
     }
 
+    /// True if right angles don't stay right angles. That happens when a part
+    /// is turned first, and then made longer in one direction.
+    pub(crate) fn is_skewed(&self) -> bool {
+        let column = |at: usize| self.0.map(|row| row[at]);
+        let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        [(0, 1), (0, 2), (1, 2)].into_iter().any(|(a, b)| {
+            let (a, b) = (column(a), column(b));
+            dot(a, b).abs() > 1e-6 * (dot(a, a) * dot(b, b)).sqrt()
+        })
+    }
+
     /// True if the part is turned into its mirror image.
     pub fn is_mirrored(&self) -> bool {
         let [a, b, c] = self.0;
@@ -227,6 +238,14 @@ impl Mesh {
             .collect();
 
         Self { points, triangles }
+    }
+
+    /// The same triangles, with every point somewhere else.
+    pub(crate) fn moved(&self, to: impl Fn([f32; 3]) -> [f32; 3]) -> Self {
+        Self {
+            points: self.points.iter().map(|&point| to(point)).collect(),
+            triangles: self.triangles.clone(),
+        }
     }
 
     pub fn points(&self) -> &[[f32; 3]] {

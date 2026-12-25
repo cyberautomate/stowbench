@@ -31,7 +31,7 @@ impl SaveWindow {
         Self {
             kind: Kind::ThreeMf,
             // People most likely go back to the slicer the file came from.
-            slicer: Some(model.model.slicer.unwrap_or(Slicer::Bambu)),
+            slicer: Some(model.model().slicer.unwrap_or(Slicer::Bambu)),
         }
     }
 
@@ -69,7 +69,7 @@ impl SaveWindow {
                 }
             }
 
-            let losses = losses(&model.model, self.format());
+            let losses = losses(model.model(), self.format());
             if !losses.is_empty() {
                 ui.add_space(8.0);
                 ui.label(RichText::new(text::SAVE_LOSSES).strong());
@@ -82,11 +82,11 @@ impl SaveWindow {
             }
             // Slicers only show the colors of a file that comes with a printer.
             let has_printer = match self.format() {
-                Format::ThreeMf(Some(Slicer::Bambu)) => model.model.printer.is_some(),
+                Format::ThreeMf(Some(Slicer::Bambu)) => model.model().printer.is_some(),
                 Format::ThreeMf(Some(Slicer::Prusa)) => false,
                 _ => true,
             };
-            if !model.model.palette.is_empty() && !has_printer {
+            if !model.model().palette.is_empty() && !has_printer {
                 ui.add_space(8.0);
                 ui.label(text::SAVE_PRINTER);
             }

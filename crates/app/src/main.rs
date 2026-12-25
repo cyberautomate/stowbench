@@ -5,8 +5,10 @@
 
 mod app;
 mod camera;
+mod resize;
 mod save_window;
 mod session;
+mod settings;
 mod text;
 mod viewport;
 

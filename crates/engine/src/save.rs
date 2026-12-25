@@ -2,6 +2,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::model::{Model, Part, Placement, Slicer};
@@ -168,7 +169,7 @@ pub fn save_copy(
     if !may_replace && path.exists() {
         return Err(SaveError::AlreadyThere);
     }
-    let model = &on_the_bed(model, format);
+    let model = &without_skew(on_the_bed(model, format), format);
     let folder = path.parent().unwrap_or(Path::new(""));
     let (temporary, file) = Temporary::new(folder).map_err(SaveError::NotWritten)?;
 
@@ -224,6 +225,31 @@ fn on_the_bed(model: &Model, format: Format) -> Model {
         for part in &mut model.parts {
             part.placement = part.placement.then(&shift);
         }
+    }
+    model
+}
+
+/// Slicers place a part by turning it and scaling it along its own axes. They
+/// may lose anything else, so this moves the points of the mesh instead.
+fn without_skew(mut model: Model, format: Format) -> Model {
+    if !matches!(format, Format::ThreeMf(_)) {
+        return model;
+    }
+    for part in &mut model.parts {
+        let old = part.placement;
+        if !old.is_skewed() {
+            continue;
+        }
+        // The triangles of a mirrored part face the wrong way until it is
+        // placed, so it has to stay mirrored.
+        let mut placement = Placement::IDENTITY;
+        if old.is_mirrored() {
+            placement.0[0][0] = -1.0;
+        }
+        // A mirror image of a mirror image is what it was.
+        let to = old.then(&placement);
+        part.mesh = Arc::new(part.mesh.moved(|point| to.apply(point)));
+        part.placement = placement;
     }
     model
 }

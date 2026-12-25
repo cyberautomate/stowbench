@@ -8,7 +8,7 @@ use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu::{self, util::DeviceExt};
 use glam::{Mat4, Vec3, Vec4};
-use stowbench_engine::{Bounds, FilamentNumber, Mesh, Model, Paint};
+use stowbench_engine::{Bounds, FilamentNumber, Mesh, Model, Paint, Part};
 
 /// Bits of depth. The window and the drawing setup must agree on this.
 pub const DEPTH_BITS: u8 = 32;
@@ -21,13 +21,17 @@ const PLAIN: [f32; 4] = [0.36, 0.62, 0.90, 1.0];
 /// A model in the form the graphics card needs, centered on zero.
 pub struct ViewModel {
     /// Each mesh once, however many parts use it.
-    meshes: Vec<ViewMesh>,
+    meshes: Vec<Arc<ViewMesh>>,
     parts: Vec<ViewPart>,
     /// The plain color, and then every filament in order.
     colors: Vec<[f32; 4]>,
 }
 
 struct ViewMesh {
+    /// What this was made from.
+    source: (Arc<Mesh>, Option<Arc<Paint>>),
+    /// The point of the source that is at zero here.
+    center: [f32; 3],
     /// Centered on zero. Far from it, small numbers lose detail and the
     /// picture shakes.
     points: Vec<[f32; 3]>,
@@ -35,8 +39,8 @@ struct ViewMesh {
 }
 
 enum ViewTriangles {
-    /// Nothing is painted, so the engine's own list will do.
-    Unpainted(Arc<Mesh>),
+    /// Nothing is painted, so the list in the source will do.
+    Unpainted,
     /// Grouped by the filament on them. `None` means the part's own.
     Painted(Vec<(Option<FilamentNumber>, Vec<[u32; 3]>)>),
 }
@@ -48,40 +52,38 @@ struct ViewPart {
     filament: Option<FilamentNumber>,
 }
 
+/// Tells meshes apart without looking at every point.
+fn shape_of(mesh: &Arc<Mesh>, paint: Option<&Arc<Paint>>) -> (*const Mesh, Option<*const Paint>) {
+    (Arc::as_ptr(mesh), paint.map(Arc::as_ptr))
+}
+
 /// The place of a filament in [`ViewModel::colors`].
 fn color_index(filament: Option<FilamentNumber>) -> usize {
     filament.map_or(0, |number| number.get().into())
 }
 
 impl ViewModel {
-    pub fn new(model: &Model, bounds: Bounds) -> Self {
+    /// Uses the meshes of `old` again where they have not changed.
+    pub fn new(model: &Model, bounds: Bounds, old: Option<&Self>) -> Self {
         let model_center = bounds.center().map(f64::from);
-        let mut meshes: Vec<ViewMesh> = Vec::new();
-        let mut known: HashMap<_, (usize, [f32; 3])> = HashMap::new();
+        let mut meshes: Vec<Arc<ViewMesh>> = Vec::new();
+        let mut known: HashMap<_, usize> = HashMap::new();
+        // The old meshes hold on to their sources, so an address can't mean
+        // something else by now.
+        let old_meshes: HashMap<_, _> = old
+            .into_iter()
+            .flat_map(|old| &old.meshes)
+            .map(|mesh| (shape_of(&mesh.source.0, mesh.source.1.as_ref()), mesh))
+            .collect();
         let mut parts = Vec::with_capacity(model.parts.len());
         for part in &model.parts {
-            let shape = (
-                Arc::as_ptr(&part.mesh),
-                part.paint.as_ref().map(Arc::as_ptr),
-            );
-            let (mesh, center) = *known.entry(shape).or_insert_with(|| {
-                let center = part
-                    .mesh
-                    .bounds()
-                    .map_or([0.0; 3], |bounds| bounds.center());
-                let points = part.mesh.points().iter();
-                let mut mesh = ViewMesh {
-                    points: points
-                        .map(|p| [p[0] - center[0], p[1] - center[1], p[2] - center[2]])
-                        .collect(),
-                    triangles: ViewTriangles::Unpainted(Arc::clone(&part.mesh)),
-                };
-                if let Some(paint) = &part.paint {
-                    mesh.group_by_filament(&part.mesh, paint);
-                }
-                meshes.push(mesh);
-                (meshes.len() - 1, center)
+            let shape = shape_of(&part.mesh, part.paint.as_ref());
+            let mesh = *known.entry(shape).or_insert_with(|| {
+                let old = old_meshes.get(&shape).map(|&mesh| Arc::clone(mesh));
+                meshes.push(old.unwrap_or_else(|| Arc::new(ViewMesh::new(part))));
+                meshes.len() - 1
             });
+            let center = meshes[mesh].center;
             let rows = part.placement.0;
             let place = |row: usize| {
                 let [x, y, z, distance] = rows[row];
@@ -115,6 +117,26 @@ impl ViewModel {
 }
 
 impl ViewMesh {
+    fn new(part: &Part) -> Self {
+        let center = part
+            .mesh
+            .bounds()
+            .map_or([0.0; 3], |bounds| bounds.center());
+        let points = part.mesh.points().iter();
+        let mut mesh = Self {
+            source: (Arc::clone(&part.mesh), part.paint.clone()),
+            center,
+            points: points
+                .map(|p| [p[0] - center[0], p[1] - center[1], p[2] - center[2]])
+                .collect(),
+            triangles: ViewTriangles::Unpainted,
+        };
+        if let Some(paint) = &part.paint {
+            mesh.group_by_filament(&part.mesh, paint);
+        }
+        mesh
+    }
+
     /// Puts triangles with the same filament together, so that each group can
     /// be drawn in one go. Pieces of divided triangles get points of their own.
     fn group_by_filament(&mut self, mesh: &Mesh, paint: &Paint) {
@@ -159,7 +181,7 @@ struct Renderer {
 
 struct Uploaded {
     source: Arc<ViewModel>,
-    meshes: Vec<UploadedMesh>,
+    meshes: Vec<Arc<UploadedMesh>>,
     /// One for each part, in order.
     parts: Uniforms<PartUniform>,
     /// One for each color, in order.
@@ -292,13 +314,16 @@ impl CallbackTrait for Picture {
             .as_ref()
             .is_some_and(|uploaded| Arc::ptr_eq(&uploaded.source, &self.model));
         if !is_uploaded {
-            // Free the old model first, so both are never held at once.
-            renderer.uploaded = None;
+            // Free what is no longer needed first, so that an old and a new
+            // model are never both held.
+            let old = renderer.uploaded.take();
+            let kept = old.map_or_else(Vec::new, |old| old.meshes_for(&self.model));
             renderer.uploaded = Some(Uploaded::new(
                 device,
                 &renderer.layout,
                 renderer.alignment,
                 &self.model,
+                kept,
                 queue,
             ));
         }
@@ -393,11 +418,28 @@ impl<T: bytemuck::Pod> Uniforms<T> {
 }
 
 impl Uploaded {
+    /// For each mesh of a new model, the one that is on the graphics card
+    /// already.
+    fn meshes_for(self, model: &ViewModel) -> Vec<Option<Arc<UploadedMesh>>> {
+        let known: HashMap<_, _> = self
+            .source
+            .meshes
+            .iter()
+            .map(Arc::as_ptr)
+            .zip(&self.meshes)
+            .collect();
+        let meshes = model.meshes.iter();
+        meshes
+            .map(|mesh| known.get(&Arc::as_ptr(mesh)).map(|&mesh| Arc::clone(mesh)))
+            .collect()
+    }
+
     fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         alignment: usize,
         model: &Arc<ViewModel>,
+        kept: Vec<Option<Arc<UploadedMesh>>>,
         queue: &wgpu::Queue,
     ) -> Self {
         let colors = Uniforms::new(device, layout, alignment, model.colors.len());
@@ -407,7 +449,10 @@ impl Uploaded {
             meshes: model
                 .meshes
                 .iter()
-                .map(|mesh| UploadedMesh::new(device, mesh))
+                .zip(kept.into_iter().chain(std::iter::repeat(None)))
+                .map(|(mesh, kept)| {
+                    kept.unwrap_or_else(|| Arc::new(UploadedMesh::new(device, mesh)))
+                })
                 .collect(),
             parts: Uniforms::new(device, layout, alignment, model.parts.len()),
             colors,
@@ -425,7 +470,7 @@ impl UploadedMesh {
             })
         };
         let groups: Vec<(_, &[[u32; 3]])> = match &mesh.triangles {
-            ViewTriangles::Unpainted(source) => vec![(None, source.triangles())],
+            ViewTriangles::Unpainted => vec![(None, mesh.source.0.triangles())],
             ViewTriangles::Painted(groups) => groups
                 .iter()
                 .map(|(filament, triangles)| (*filament, triangles.as_slice()))

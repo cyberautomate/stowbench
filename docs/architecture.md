@@ -1,6 +1,6 @@
 # Architecture
 
-This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens STL, OBJ and 3MF files and the app shows them. It reads and shows paint, but can't change it yet. Commands and undo are not built yet.
+This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens, resizes and saves STL, OBJ and 3MF files, with undo and redo, and the app shows them. It reads, shows and saves paint, but can't change it yet.
 
 ## The two halves
 
@@ -43,6 +43,10 @@ All lengths are in millimetres. Files in other units are converted when opened.
 3. It reports progress, and can be cancelled.
 4. If it succeeds, the changed parts replace the old ones and the old ones go into the undo history.
 5. If it fails or is cancelled, the open model is exactly as it was.
+
+Steps 1, 4 and 5 are built, in `crates/engine/src/edit.rs`. Resizing is the only command so far. It only changes where each part is placed and how it is stretched, not its mesh, so it takes no noticeable time and runs without the background steps. Those come with the first slow tool.
+
+The history is a list of models. Undo and redo move along it. The app also keeps the meshes it has already prepared and sent to the graphics card, and only prepares the ones that changed.
 
 Every tool works this way, so undo, progress and cancel are written only once. Parts that don't change are shared between history steps rather than copied, which keeps memory use down.
 

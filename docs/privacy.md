@@ -14,9 +14,9 @@
 
 | What | Why | How to remove it |
 |---|---|---|
-| Your settings, such as theme and printer | So you don't have to set them each time | Reset settings in the app |
-| A list of recently opened files | So you can reopen them quickly | Clear it, or turn it off |
-| A crash report, if the app stops unexpectedly | So you can choose to include it in a problem report | Delete the file |
+| Your settings: the unit, the light or dark look, and the size and place of the window | So you don't have to set them each time | Close the app and delete the folder `%APPDATA%\StowBench` |
+| A list of recently opened files *(not built yet)* | So you can reopen them quickly | Clear it, or turn it off |
+| A crash report, if the app stops unexpectedly *(not built yet)* | So you can choose to include it in a problem report | Delete the file |
 
 Crash reports contain technical details about the failure. They do not contain your model. They are never sent automatically.
 

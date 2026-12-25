@@ -37,6 +37,15 @@ impl Camera {
         *self = Self::fitting(self.radius);
     }
 
+    /// Keeps the same view of a model whose radius has changed.
+    pub fn rescale(&mut self, radius: f32) {
+        let radius = radius.max(1e-3);
+        let factor = radius / self.radius;
+        self.distance *= factor;
+        self.target *= factor;
+        self.radius = radius;
+    }
+
     /// Turns the model. One unit is one radian.
     pub fn turn(&mut self, by: Vec2) {
         self.yaw = (self.yaw - by.x) % std::f32::consts::TAU;
@@ -136,6 +145,19 @@ mod tests {
         let mut camera = start.clone();
         camera.turn(Vec2::new(0.0, 0.2));
         assert!(on_screen(&camera, 1.0, near_side).y < -0.01);
+    }
+
+    #[test]
+    fn a_resized_model_looks_the_same() {
+        let mut camera = Camera::fitting(10.0);
+        camera.turn(Vec2::new(0.5, 0.2));
+        camera.pan(Vec2::new(0.1, 0.1));
+        camera.zoom(3.0);
+        let point = Vec3::new(1.0, 2.0, 3.0);
+        let before = on_screen(&camera, 1.5, point);
+        camera.rescale(50.0);
+        let after = on_screen(&camera, 1.5, point * 5.0);
+        assert!((after - before).length() < 1e-3, "{before} {after}");
     }
 
     #[test]
