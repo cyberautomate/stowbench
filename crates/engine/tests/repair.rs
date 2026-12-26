@@ -4,54 +4,13 @@ mod common;
 
 use std::num::NonZeroU16;
 
-use common::{box_triangles, open_as};
+use common::{Triangle, box_triangles, found, model, volume};
 use stowbench_engine::{
-    Command, EditError, Mesh, MeshCheck, Model, Piece, ProblemKind, Progress, open_file,
+    Command, EditError, MeshCheck, Model, Piece, ProblemKind, Progress, open_file,
 };
-
-type Triangle = [[f32; 3]; 3];
-
-fn stl(triangles: &[Triangle]) -> Vec<u8> {
-    let mut bytes = vec![0; 80];
-    bytes.extend((triangles.len() as u32).to_le_bytes());
-    for triangle in triangles {
-        bytes.extend([0; 12]);
-        for value in triangle.as_flattened() {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend([0; 2]);
-    }
-    bytes
-}
-
-fn model(triangles: &[Triangle]) -> Model {
-    open_as("model.stl", stl(triangles)).unwrap().model
-}
 
 fn repair(model: &Model) -> Model {
     Command::Repair { remove: Vec::new() }.run(model).unwrap()
-}
-
-fn found(model: &Model) -> Vec<(ProblemKind, usize)> {
-    let check = MeshCheck::of(&model.parts[0].mesh).unwrap();
-    let problems = check.problems.iter();
-    problems.map(|found| (found.kind, found.count)).collect()
-}
-
-fn corners(mesh: &Mesh) -> impl Iterator<Item = [[f64; 3]; 3]> {
-    let points = mesh.points();
-    let triangles = mesh.triangles().iter();
-    triangles.map(|t| t.map(|corner| points[corner as usize].map(f64::from)))
-}
-
-fn volume(model: &Model) -> f64 {
-    corners(&model.parts[0].mesh)
-        .map(|[a, b, c]| {
-            (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-                + a[2] * (b[0] * c[1] - b[1] * c[0]))
-                / 6.0
-        })
-        .sum()
 }
 
 fn cube() -> Vec<Triangle> {

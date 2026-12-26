@@ -198,7 +198,7 @@ impl ResizeTool {
 
 /// Reads a length in millimetres. The unit can be typed after it, and is
 /// `unit` if there is none.
-fn read_length(text: &str, unit: Unit) -> Result<f64, &'static str> {
+pub fn read_length(text: &str, unit: Unit) -> Result<f64, &'static str> {
     let text = text.trim();
     let ends_with = |endings: &[&str]| {
         endings

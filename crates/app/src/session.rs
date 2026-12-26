@@ -41,6 +41,7 @@ pub struct OpenModel {
     checking: Option<Checking>,
     changing: Option<Changing>,
     report: Option<Report>,
+    rebuilt: Option<Rebuilt>,
 }
 
 type Checked = (Arc<Mesh>, Arc<MeshCheck>);
@@ -49,7 +50,7 @@ type Checked = (Arc<Mesh>, Arc<MeshCheck>);
 struct Changing {
     command: Command,
     progress: Progress,
-    result: Receiver<Result<(Model, ViewModel), EditError>>,
+    result: Receiver<Result<(Model, ViewModel), String>>,
     /// The problems from before the change.
     before: Vec<(ProblemKind, usize)>,
 }
@@ -66,6 +67,15 @@ struct Report {
     model: Arc<Model>,
     before: Vec<(ProblemKind, usize)>,
     removed: usize,
+}
+
+/// The model from before a rebuild, to compare it with.
+pub struct Rebuilt {
+    /// The model that came out of the rebuild.
+    model: Arc<Model>,
+    pub old_view: Arc<ViewModel>,
+    pub old_triangles: usize,
+    pub shows_old: bool,
 }
 
 /// What a repair did.
@@ -274,17 +284,30 @@ impl OpenModel {
             let sender = sender;
             let changed = command.run_with(&model, &progress.part(0.0, 0.9));
             // The receiver is gone if the change is no longer wanted.
-            let _ = sender.send(changed.map(|changed| {
-                let bounds = changed.bounds().unwrap_or(bounds);
-                let view = ViewModel::new(&changed, bounds, Some(&old_view));
-                (changed, view)
-            }));
+            let _ = sender.send(
+                changed
+                    .map_err(|error| error.to_string())
+                    .and_then(|changed| {
+                        // It still has to be drawn and checked.
+                        let needed = changed
+                            .triangle_count()
+                            .saturating_mul(BYTES_FOR_EACH_TRIANGLE);
+                        expect_memory(needed).map_err(|_| EditError::OutOfMemory.to_string())?;
+                        let bounds = changed.bounds().unwrap_or(bounds);
+                        let view = ViewModel::new(&changed, bounds, Some(&old_view));
+                        if !viewport::can_show(&view) {
+                            return Err(text::ERROR_CHANGE_GRAPHICS_LIMIT.to_owned());
+                        }
+                        Ok((changed, view))
+                    }),
+            );
         });
     }
 
     /// The change that is being made, and how far it is.
-    pub fn changing(&self) -> Option<&Progress> {
-        self.changing.as_ref().map(|changing| &changing.progress)
+    pub fn changing(&self) -> Option<(&Command, &Progress)> {
+        let changing = self.changing.as_ref()?;
+        Some((&changing.command, &changing.progress))
     }
 
     pub fn cancel_change(&mut self) {
@@ -295,12 +318,13 @@ impl OpenModel {
     /// `None` if there is nothing new.
     pub fn update_change(&mut self) -> Option<Result<(), String>> {
         let result = match self.changing.as_ref()?.result.try_recv() {
-            Ok(result) => result.map_err(|error| error.to_string()),
+            Ok(result) => result,
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => Err(text::ERROR_CHANGE_UNEXPECTED.to_owned()),
         };
         let mut changing = self.changing.take()?;
         Some(result.map(|(model, view)| {
+            let old_triangles = self.model().triangle_count();
             let now = self.model().parts.iter().map(|part| &part.mesh);
             let is_same = now
                 .zip(model.parts.iter().map(|part| &part.mesh))
@@ -313,16 +337,35 @@ impl OpenModel {
             if let Some(bounds) = model.bounds() {
                 self.bounds = bounds;
             }
-            self.view = Arc::new(view);
+            let old_view = std::mem::replace(&mut self.view, Arc::new(view));
             self.report = match &changing.command {
                 Command::Repair { remove } => Some(Report {
                     model: Arc::clone(model),
                     before: std::mem::take(&mut changing.before),
                     removed: remove.len(),
                 }),
-                Command::Resize(_) => None,
+                _ => None,
+            };
+            self.rebuilt = match &changing.command {
+                Command::Rebuild { .. } => Some(Rebuilt {
+                    model: Arc::clone(model),
+                    old_view,
+                    old_triangles,
+                    shows_old: false,
+                }),
+                _ => None,
             };
         }))
+    }
+
+    /// The last rebuild, if the model is still as it left it.
+    pub fn rebuilt(&self) -> Option<&Rebuilt> {
+        let rebuilt = self.rebuilt.as_ref()?;
+        Arc::ptr_eq(&rebuilt.model, self.model()).then_some(rebuilt)
+    }
+
+    pub fn rebuilt_mut(&mut self) -> Option<&mut Rebuilt> {
+        self.rebuilt().is_some().then_some(self.rebuilt.as_mut())?
     }
 
     /// What the last repair did, if the model is still as it left it and the
@@ -372,6 +415,8 @@ impl OpenModel {
 
     /// Brings everything else up to date with the model.
     fn refresh(&mut self) {
+        // After undo and redo it is another model, so this only takes memory.
+        self.rebuilt = None;
         let model = self.history.model();
         if let Some(bounds) = model.bounds() {
             self.bounds = bounds;
@@ -663,6 +708,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
         checking: None,
         changing: None,
         report: None,
+        rebuilt: None,
     })
 }
 
@@ -769,15 +815,40 @@ mod tests {
     }
 
     fn repair_and_wait(model: &mut OpenModel) {
+        change_and_wait(model, Command::Repair { remove: Vec::new() });
+    }
+
+    fn change_and_wait(model: &mut OpenModel, command: Command) {
         check_and_wait(model);
         let (sender, done) = channel();
-        let repair = Command::Repair { remove: Vec::new() };
-        model.start_change(repair, move || sender.send(()).unwrap());
+        model.start_change(command, move || sender.send(()).unwrap());
         assert!(model.changing().is_some());
         done.recv().unwrap();
         assert_eq!(model.update_change(), Some(Ok(())));
         assert!(model.changing().is_none());
         check_and_wait(model);
+    }
+
+    #[test]
+    fn a_rebuild_can_be_compared_until_it_is_undone() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/problems.stl");
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, path.into()));
+        let model = session.model_mut().unwrap();
+        let (old, old_view) = (Arc::clone(model.model()), Arc::clone(&model.view));
+        let parts = vec![0];
+        change_and_wait(model, Command::Rebuild { detail: 2.0, parts });
+        let rebuilt = model.rebuilt().unwrap();
+        assert!(Arc::ptr_eq(&rebuilt.old_view, &old_view) && !rebuilt.shows_old);
+        assert_eq!(rebuilt.old_triangles, old.triangle_count());
+        let CheckState::Done(findings) = model.check_state() else {
+            panic!("the check is not done");
+        };
+        assert!(findings.iter().all(|found| !found.kind.is_serious()));
+
+        assert!(model.undo());
+        assert!(model.rebuilt().is_none());
+        assert!(Arc::ptr_eq(model.model(), &old));
     }
 
     #[test]

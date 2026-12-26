@@ -39,8 +39,8 @@ impl RepairTool {
         ui.heading(text::TOOL_REPAIR);
         ui.label(text::REPAIR_ABOUT);
         ui.add_space(4.0);
-        if let Some(progress) = model.changing() {
-            ui.label(text::REPAIR_RUNNING);
+        if let Some((command, progress)) = model.changing() {
+            ui.label(text::running(command));
             if progress_bar(ui, progress, text::CANCEL) {
                 model.cancel_change();
             }

@@ -1,13 +1,14 @@
 //! Changes to a model, and the history that can undo them.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
-use crate::model::{Mesh, Model, Placement};
+use crate::model::{Mesh, Model, Part, Placement};
 use crate::paint::Paint;
 use crate::progress::{Cancelled, Progress, expect_memory};
+use crate::rebuild::{Estimate, Grid, rebuild};
 use crate::repair::repair;
 
 /// The largest and smallest size that a resize may give, in millimetres.
@@ -24,6 +25,13 @@ pub enum Command {
     /// Fixes the problems that the mesh check finds, where that is possible.
     /// Loose pieces can be meant to be there, so only these are removed.
     Repair { remove: Vec<Piece> },
+    /// Replaces the surface of some parts with a new closed one.
+    Rebuild {
+        /// The size of the smallest detail that is kept, in millimetres.
+        detail: f64,
+        /// Positions in [`Model::parts`].
+        parts: Vec<usize>,
+    },
 }
 
 /// Some triangles of a part.
@@ -45,6 +53,10 @@ pub enum EditError {
     NotAboveZero,
     TooLarge,
     TooSmall,
+    /// A rebuild that would give more triangles than anything can handle.
+    TooDetailed,
+    /// A rebuild of a part that encloses no space, such as a flat sheet.
+    NothingInside,
     OutOfMemory,
     /// The person asked to stop.
     Cancelled,
@@ -59,6 +71,12 @@ impl fmt::Display for EditError {
             }
             Self::TooSmall => {
                 "The model would be thinner than a thousandth of a millimetre. Choose a larger size."
+            }
+            Self::TooDetailed => {
+                "This would give far too many triangles. Choose a larger detail size."
+            }
+            Self::NothingInside => {
+                "Nothing would be left of one of the parts, because it encloses no space or is thinner than the detail size. Choose a smaller detail size, or leave that part out."
             }
             Self::OutOfMemory => {
                 "There is not enough free memory for this. Close some other programs and try again."
@@ -83,11 +101,12 @@ impl Command {
         match self {
             Self::Resize(factors) => resize(model, *factors),
             Self::Repair { remove } => repair_parts(model, remove, progress),
+            Self::Rebuild { detail, parts } => rebuild_parts(model, *detail, parts, progress),
         }
     }
 }
 
-type Repaired = (Arc<Mesh>, Option<Arc<Paint>>);
+type NewMesh = (Arc<Mesh>, Option<Arc<Paint>>);
 
 /// More than a repair needs for each triangle of the largest mesh.
 const BYTES_FOR_EACH_TRIANGLE: usize = 250;
@@ -105,7 +124,7 @@ fn repair_parts(model: &Model, remove: &[Piece], progress: &Progress) -> Result<
 
     let mut model = model.clone();
     // Parts can share a mesh. Repair it once, and let them share the result.
-    let mut done: HashMap<_, Option<Repaired>> = HashMap::new();
+    let mut done: HashMap<_, Option<NewMesh>> = HashMap::new();
     let mut before = 0;
     for (part, leave_out) in model.parts.iter_mut().zip(leave_out) {
         let share = |triangles: usize| triangles as f32 / total.max(1) as f32;
@@ -125,6 +144,91 @@ fn repair_parts(model: &Model, remove: &[Piece], progress: &Progress) -> Result<
             part.mesh = Arc::clone(mesh);
             part.paint.clone_from(paint);
         }
+    }
+    Ok(model)
+}
+
+/// Cubes are half as large as the smallest detail, so that every detail has at
+/// least one corner of a cube inside it.
+const CUBES_FOR_DETAIL: f64 = 2.0;
+/// Slicers have trouble with more than this.
+const MOST_TRIANGLES: usize = 20_000_000;
+
+/// Finds out what a rebuild with these settings takes, without doing it. Fails
+/// if it can't be done.
+pub fn estimate_rebuild(
+    model: &Model,
+    detail: f64,
+    parts: &[usize],
+) -> Result<Estimate, EditError> {
+    if !detail.is_finite() || detail <= 0.0 {
+        return Err(EditError::NotAboveZero);
+    }
+    let mut total = Estimate::default();
+    // Copies of a part are rebuilt only once.
+    let mut known = HashSet::new();
+    for &part in parts {
+        let part = &model.parts[part];
+        let grid = Grid::new(&part.mesh, &part.placement, detail / CUBES_FOR_DETAIL);
+        let grid = grid.ok_or(EditError::TooDetailed)?;
+        let one = grid.estimate(&part.mesh);
+        total.triangles = total.triangles.saturating_add(one.triangles);
+        if known.insert(copy_key(part, &grid)) {
+            total.bytes = total.bytes.saturating_add(one.bytes);
+        }
+    }
+    if total.triangles > MOST_TRIANGLES {
+        return Err(EditError::TooDetailed);
+    }
+    expect_memory(total.bytes).map_err(|_| EditError::OutOfMemory)?;
+    Ok(total)
+}
+
+/// The same for parts that become the same when they are rebuilt.
+fn copy_key(part: &Part, grid: &Grid) -> (*const Mesh, Option<*const Paint>, [u64; 3]) {
+    let paint = part.paint.as_ref().map(Arc::as_ptr);
+    (Arc::as_ptr(&part.mesh), paint, grid.key())
+}
+
+fn rebuild_parts(
+    model: &Model,
+    detail: f64,
+    parts: &[usize],
+    progress: &Progress,
+) -> Result<Model, EditError> {
+    estimate_rebuild(model, detail, parts)?;
+    let old = model;
+    let mut model = old.clone();
+    let mut done: HashMap<_, NewMesh> = HashMap::new();
+    for (index, &at) in parts.iter().enumerate() {
+        let share = |done: usize| done as f32 / parts.len() as f32;
+        let progress = progress.part(share(index), share(index + 1));
+        let part = &old.parts[at];
+        let grid = |mesh| {
+            let cube = detail / CUBES_FOR_DETAIL;
+            Grid::new(mesh, &part.placement, cube).ok_or(EditError::TooDetailed)
+        };
+        let (mesh, paint) = match done.entry(copy_key(part, &grid(&part.mesh)?)) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => {
+                // Which way the faces point says what is inside, so turn them
+                // first.
+                let paint = part.paint.as_deref();
+                let repaired = repair(&part.mesh, paint, &[], &progress.part(0.0, 0.2))
+                    .map_err(|Cancelled| EditError::Cancelled)?;
+                let (mesh, paint) = match &repaired {
+                    Some((mesh, paint)) => (mesh, paint.as_ref()),
+                    None => (&*part.mesh, paint),
+                };
+                let progress = progress.part(0.2, 1.0);
+                let (mesh, paint) = rebuild(mesh, paint, &grid(mesh)?, &progress)
+                    .map_err(|Cancelled| EditError::Cancelled)?
+                    .ok_or(EditError::NothingInside)?;
+                new.insert((Arc::new(mesh), paint.map(Arc::new)))
+            }
+        };
+        model.parts[at].mesh = Arc::clone(mesh);
+        model.parts[at].paint.clone_from(paint);
     }
     Ok(model)
 }

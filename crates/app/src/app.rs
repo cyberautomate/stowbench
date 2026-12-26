@@ -13,6 +13,7 @@ use stowbench_engine::{Command, Format, OPENS, Progress};
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
 use crate::leave::{self, Leaving, Next, Step};
+use crate::rebuild::RebuildTool;
 use crate::repair::RepairTool;
 use crate::resize::ResizeTool;
 use crate::save_window::{Answer, SaveWindow};
@@ -36,6 +37,7 @@ enum Tool {
     View,
     Resize,
     Repair,
+    Rebuild,
 }
 
 pub struct StowBench {
@@ -43,6 +45,7 @@ pub struct StowBench {
     tool: Tool,
     resize: ResizeTool,
     repair: RepairTool,
+    rebuild: RebuildTool,
     check: CheckPanel,
     session: Session,
     camera: Camera,
@@ -92,6 +95,7 @@ impl StowBench {
             tool: Tool::default(),
             resize: ResizeTool::default(),
             repair: RepairTool::default(),
+            rebuild: RebuildTool::default(),
             check: CheckPanel::default(),
             session: Session::default(),
             camera: Camera::fitting(1.0),
@@ -289,6 +293,7 @@ impl StowBench {
             (Tool::View, text::TOOL_VIEW),
             (Tool::Resize, text::TOOL_RESIZE),
             (Tool::Repair, text::TOOL_REPAIR),
+            (Tool::Rebuild, text::TOOL_REBUILD),
         ] {
             ui.selectable_value(&mut self.tool, tool, name);
         }
@@ -430,6 +435,12 @@ impl StowBench {
                 asked.change = self.repair.show(ui, model, check, camera, unit);
             });
         }
+        if self.tool == Tool::Rebuild {
+            ui.add_space(16.0);
+            ui.add_enabled_ui(!is_opening, |ui| {
+                asked.change = self.rebuild.show(ui, model, unit);
+            });
+        }
         ui.add_space(16.0);
         if self.check.show(ui, model, &mut self.camera) {
             let context = ui.ctx().clone();
@@ -480,7 +491,10 @@ impl StowBench {
         let mut choose = false;
         self.view_size = (rect.size() * ui.ctx().pixels_per_point()).into();
         if let Some(model) = self.session.model() {
-            let view = Arc::clone(&model.view);
+            let rebuilt = model.rebuilt().filter(|_| self.tool == Tool::Rebuild);
+            let old = rebuilt.filter(|rebuilt| rebuilt.shows_old);
+            let view = Arc::clone(old.map_or(&model.view, |rebuilt| &rebuilt.old_view));
+            let shows_old = old.is_some();
             let visible = model.visible.clone();
             let response = ui.allocate_rect(rect, Sense::click_and_drag());
             response.widget_info(|| {
@@ -488,17 +502,14 @@ impl StowBench {
             });
             self.move_camera(ui, &response);
             if rect.width() >= 1.0 && rect.height() >= 1.0 {
+                // The marks are for the model as it is now.
+                let mark = self.check.mark().filter(|_| !shows_old);
                 let to_camera = self.camera.view();
                 let to_screen = self.camera.projection(rect.width() / rect.height());
                 ui.painter().add(viewport::picture(
-                    rect,
-                    view,
-                    &visible,
-                    self.check.mark(),
-                    to_camera,
-                    to_screen,
+                    rect, view, &visible, mark, to_camera, to_screen,
                 ));
-                if let Some(model) = self.session.model() {
+                if !shows_old && let Some(model) = self.session.model() {
                     self.check.draw(ui, rect, model, to_screen * to_camera);
                 }
             }
@@ -755,7 +766,9 @@ impl eframe::App for StowBench {
             match change {
                 // This is quick, and the panel has checked that it will work.
                 Command::Resize(_) => self.edit(&context, |model| model.apply(change).is_ok()),
-                Command::Repair { .. } => self.start_change(&context, change),
+                Command::Repair { .. } | Command::Rebuild { .. } => {
+                    self.start_change(&context, change)
+                }
             }
         }
 

@@ -167,9 +167,33 @@ Everything else stays exactly as it was, including the colors.
 
 **What it can't repair:** some problems don't have one right answer. Examples are two solid parts that touch along a single edge, a flat sheet without thickness, and a hole whose rim doesn't go all the way around. These stay in the mesh check, so you can see where they are. Many slicers handle a shared edge well.
 
-### Rebuild *(not built yet)*
+### Rebuild
 
-**Rebuild** is for models too damaged for that. StowBench divides the space around the model into tiny cubes, decides which are inside, and wraps a new surface around them. The result is closed, but details smaller than a cube become softer. You choose the cube size.
+Rebuild is for models too damaged for Repair. It doesn't fix the old surface, but wraps a new one around the model.
+
+**What you do:** choose **Rebuild** on the left. Type the size of the smallest detail you want to keep, and press **Rebuild**. The panel says beforehand about how many triangles the result will have. Afterward, switch between **Before** and **After** to compare them. One **Undo** brings the old model back. To try it, open `samples/problems.stl`.
+
+If the model has several parts, only the ones with problems are chosen at first. The others would lose detail for nothing. Check or clear any of them.
+
+**What happens:**
+
+1. It repairs the model first, as described above, because the direction of a face says which side is the inside.
+2. It divides the space around the model into cubes, half as large as the smallest detail.
+3. It decides for every corner of a cube whether that is inside the model. In a closed model, that is a matter of counting: going up from the corner, how often do you leave the model, and how often do you enter it? Near a hole there is no clear answer. There, a corner is inside if the surface covers more than half of the view from it, looking in all directions. That puts the new surface smoothly across the hole.
+4. Each cube that is partly inside gets one point. It is put where the old surfaces in that cube meet, so flat sides stay flat and sharp edges stay sharp.
+5. It joins the points of neighbouring cubes with triangles. The way they are joined always gives a closed surface.
+6. It gives each new triangle the color of the nearest spot on the old surface.
+
+**What to expect:**
+
+- **Details smaller than the size you chose become softer or disappear.** That includes thin walls and small text. A gap that narrow may close.
+- **The result often has more triangles than before,** because flat sides are divided too. Half the detail size gives about four times as many triangles.
+- **Solids that overlap or touch become one.** Hollow spaces inside a solid stay.
+- **Lines between colors get small steps,** about as large as a cube.
+- **Stray triangles can leave small loose pieces behind.** Repair lists those, so you can remove them.
+- **A flat sheet without thickness has no inside,** so nothing would be left of it. The app says so and leaves the model as it was.
+
+If the result would have more than 20 million triangles, or needs more memory than is free, the app says so before it starts.
 
 ## Simplify
 

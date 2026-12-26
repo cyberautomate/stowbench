@@ -9,6 +9,7 @@ mod camera;
 mod check_panel;
 mod crash;
 mod leave;
+mod rebuild;
 mod repair;
 mod resize;
 mod save_window;
