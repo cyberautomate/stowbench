@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
+use crate::color::{FillArea, PaletteChange, Target, fill};
 use crate::model::{Mesh, Model, Part, Placement};
-use crate::paint::Paint;
+use crate::paint::{FilamentNumber, Paint};
 use crate::progress::{Cancelled, Progress, expect_memory};
 use crate::rebuild::{Estimate, Grid, rebuild};
 use crate::repair::repair;
@@ -35,6 +36,14 @@ pub enum Command {
     },
     /// Leaves out triangles where that changes the shape least.
     Simplify(Amount),
+    /// Gives an area one filament.
+    Fill {
+        target: Target,
+        filament: FilamentNumber,
+        area: FillArea,
+    },
+    /// Changes the list of filaments.
+    Palette(PaletteChange),
 }
 
 /// How far to simplify a model.
@@ -117,6 +126,13 @@ impl Command {
             Self::Simplify(amount) => {
                 simplify_model(model, *amount, progress).map(|(model, _)| model)
             }
+            Self::Fill {
+                target,
+                filament,
+                area,
+            } => fill(model, *target, *filament, *area, progress)
+                .map_err(|Cancelled| EditError::Cancelled),
+            Self::Palette(change) => Ok(change.run(model)),
         }
     }
 }
@@ -376,6 +392,17 @@ impl History {
     pub fn put(&mut self, command: Command, changed: impl Into<Arc<Model>>) {
         let before = std::mem::replace(&mut self.now, changed.into());
         self.done.push((command, before));
+        self.undone.clear();
+    }
+
+    /// Makes the last change again in another way, as if the first way had
+    /// never happened. This is for changes that someone is still making, such
+    /// as typing a name.
+    pub fn put_instead(&mut self, command: Command, changed: impl Into<Arc<Model>>) {
+        self.now = changed.into();
+        if let Some((last, _)) = self.done.last_mut() {
+            *last = command;
+        }
         self.undone.clear();
     }
 

@@ -229,18 +229,37 @@ Press **Preview**. The model doesn't change yet: you see the simpler one, with i
 
 *Tickets: [palette and fill](https://github.com/cyberautomate/stowbench/issues/23), [brush](https://github.com/cyberautomate/stowbench/issues/24), [sharp edges and height](https://github.com/cyberautomate/stowbench/issues/25)*
 
-**What you do:** choose a filament from the palette, then choose a way to paint.
+*Palette and fill are ready. The brush, sharp edges and height come next.*
+
+**What you do:** choose **Paint** on the left, choose a filament on the right, and click the model.
 
 | Way to paint | What it colors | Good for |
 |---|---|---|
-| Fill | The whole connected area of one color | Changing an area that is already painted |
-| Brush | Wherever you drag | Eyes, spots and corrections |
-| Sharp edges | Everything up to the next sharp bend | Letters, panels and buttons |
-| Height | Everything between two levels | Stripes, and printers that change filament by layer |
+| Fill the connected area | Everything around the spot that has the same color now | Changing an area that is already painted, or one loose piece |
+| Fill the whole part | The part, whatever colors it has | Models with several parts, and starting again |
+| Brush *(planned)* | Wherever you drag | Eyes, spots and corrections |
+| Sharp edges *(planned)* | Everything up to the next sharp bend | Letters, panels and buttons |
+| Height *(planned)* | Everything between two levels | Stripes, and printers that change filament by layer |
 
-**What happens:** paint is stored separately from the shape, so painting never changes the model's form.
+### The palette
 
-A flat wall may be only two large triangles. Paint can divide a triangle into smaller pieces, so a brush stroke has a smooth edge even there. Only the paint is divided. The triangles that make the shape stay the same. *([Why paint works this way](adr/0005-paint-can-divide-triangles.md))*
+The palette is the list of filaments that you print with. The numbers are the ones that your slicer shows.
+
+- **A model without colors**, such as an STL file, has no palette yet. **Add filaments** gives it two: the whole model gets the first, and you paint with the second.
+- **Color** and **Name** change the chosen filament everywhere it is used.
+- **Remove** takes it off the list, and the filaments after it move up one number. If the model uses it, StowBench asks which filament takes its place.
+
+Every fill and every change to the palette is one step for **Undo**. Dragging through many colors counts as one step.
+
+**Good to know:** a filament name that you type is kept in a 3MF for "Another program". Bambu Studio, OrcaSlicer and PrusaSlicer show the names of their own filament profiles instead. The save window says so.
+
+### How it works
+
+Paint is stored separately from the shape, so painting never changes the model's form.
+
+A click is a straight line from your eye into the model. StowBench finds the first triangle that the line goes through, in the parts that you can see. From there the fill goes from triangle to triangle across the edges that they share, and stops where the color is different. It doesn't jump to another part, or to a loose piece that only looks connected.
+
+A flat wall may be only two large triangles. Paint can divide a triangle into smaller pieces, so a brush stroke has a smooth edge even there. A fill follows those pieces exactly. Only the paint is divided. The triangles that make the shape stay the same. *([Why paint works this way](adr/0005-paint-can-divide-triangles.md))*
 
 ## Cut
 

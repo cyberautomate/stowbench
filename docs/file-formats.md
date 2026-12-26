@@ -121,7 +121,7 @@ Settings are left out because they describe the model as it was. After a cut or 
 
 | Saved for | Paint | Filaments |
 |---|---|---|
-| Bambu Studio, OrcaSlicer | `paint_color`, exactly as it was | Names and colors in `Metadata/project_settings.config` |
+| Bambu Studio, OrcaSlicer | `paint_color`, exactly as it was | Colors, and the names of filament profiles, in `Metadata/project_settings.config`. Names that people type are left out |
 | PrusaSlicer | `slic3rpe:mmu_segmentation`, exactly as it was | Colors only, in `Metadata/Slic3r_PE.config` |
 | Another program | One color for each triangle: the one that covers most of it | Names and colors in a standard `basematerials` list |
 

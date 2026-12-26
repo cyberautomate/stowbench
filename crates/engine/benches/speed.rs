@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use stowbench_engine::{
-    Amount, Command, Format, History, MeshCheck, Model, Slicer, open_file, save_copy,
+    Amount, Command, Filament, FilamentNumber, FillArea, Format, History, MeshCheck, Model,
+    PaletteChange, Slicer, open_file, save_copy,
 };
 
 /// Opening must stay under this many seconds.
@@ -178,6 +179,23 @@ fn main() {
         parts: vec![0],
     };
     results.measure("Rebuild", || drop(rebuild.run(&model).unwrap()));
+    let filament = |blue| Filament {
+        name: None,
+        profile: None,
+        color: [255, 255, blue],
+    };
+    let add = PaletteChange::Add(vec![filament(0), filament(255)]);
+    let colored = Command::Palette(add).run(&model).unwrap();
+    results.measure("Fill everything with a click", || {
+        let target = colored.first_hit([40.0, 0.0, 100.0], [0.0, 0.0, -1.0], &[]);
+        let fill = Command::Fill {
+            target: target.unwrap(),
+            filament: FilamentNumber::new(2).unwrap(),
+            area: FillArea::Connected,
+        };
+        drop(fill.run(&colored).unwrap());
+    });
+    drop(colored);
     results.most_seconds = MOST_SECONDS_TO_SIMPLIFY;
     let simplify = Command::Simplify(Amount::Share(0.5));
     results.measure("Simplify to half", || drop(simplify.run(&model).unwrap()));

@@ -78,9 +78,14 @@ pub fn losses(model: &Model, format: Format) -> Vec<Loss> {
         }
         losses.push(Loss::Unit);
     }
-    if format == Format::ThreeMf(Some(Slicer::Prusa))
-        && model.palette.iter().any(|filament| filament.name.is_some())
-    {
+    let keeps_names = match format {
+        Format::ThreeMf(Some(Slicer::Prusa)) => {
+            model.palette.iter().all(|filament| filament.name.is_none())
+        }
+        Format::ThreeMf(Some(Slicer::Bambu)) => threemf::keeps_names_for_bambu(model),
+        _ => true,
+    };
+    if !keeps_names {
         losses.push(Loss::FilamentNames);
     }
     let has_divided = |part: &Part| part.paint.as_ref().is_some_and(|p| p.has_divided());

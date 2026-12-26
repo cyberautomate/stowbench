@@ -20,6 +20,7 @@ use std::sync::Arc;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
+use super::xml::name_of_profile;
 use super::{BAMBU_PARTS, BAMBU_PROJECT, PRUSA_PARTS, PRUSA_PROJECT};
 use crate::model::{Mesh, Model, Part, Placement, Printer, Slicer};
 use crate::paint::{Filament, FilamentNumber, Paint};
@@ -245,6 +246,35 @@ fn write_colors(palette: &[Filament], file: &mut impl Write) -> io::Result<()> {
     writeln!(file, "</basematerials>")
 }
 
+/// The full name of the profile that Bambu Studio and OrcaSlicer will use for
+/// each filament.
+fn bambu_profiles(model: &Model) -> Vec<&str> {
+    let palette = model.palette.iter();
+    let any_profile = match &model.printer {
+        Some(_) => palette
+            .clone()
+            .find_map(|filament| filament.profile.as_deref()),
+        None => Some("Bambu PLA Basic @BBL P1S 0.4 nozzle"),
+    };
+    palette
+        .map(|filament| {
+            let own = filament.profile.as_deref();
+            let own = own.filter(|_| model.printer.is_some());
+            own.or(any_profile).unwrap_or_default()
+        })
+        .collect()
+}
+
+/// True if a file for Bambu Studio and OrcaSlicer has the same filament names.
+/// They only know the names of profiles.
+pub fn keeps_names_for_bambu(model: &Model) -> bool {
+    let profiles = bambu_profiles(model);
+    let mut filaments = model.palette.iter().zip(profiles);
+    filaments.all(|(filament, profile)| {
+        filament.name.is_none() || filament.name == name_of_profile(profile)
+    })
+}
+
 /// The settings that make Bambu Studio and OrcaSlicer show the right colors.
 ///
 /// Both need to know a printer and its filaments. They look up everything
@@ -256,21 +286,8 @@ fn bambu_project(model: &Model) -> String {
         process: "0.20mm Standard @BBL X1C".to_owned(),
         plate: None,
     };
-    let any_profile = match &model.printer {
-        Some(_) => palette
-            .iter()
-            .find_map(|filament| filament.profile.as_deref()),
-        None => Some("Bambu PLA Basic @BBL P1S 0.4 nozzle"),
-    };
     let printer = model.printer.as_ref().unwrap_or(&default_printer);
-    let profiles: Vec<_> = palette
-        .iter()
-        .map(|filament| {
-            let own = filament.profile.as_deref();
-            let own = own.filter(|_| model.printer.is_some());
-            own.or(any_profile).unwrap_or_default()
-        })
-        .collect();
+    let profiles = bambu_profiles(model);
     let colors: Vec<_> = palette.iter().map(|filament| hex(filament.color)).collect();
     let count = palette.len();
     let numbers: Vec<_> = (1..=count).map(|number| number.to_string()).collect();

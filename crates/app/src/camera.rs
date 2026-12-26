@@ -98,13 +98,29 @@ impl Camera {
         let reach = self.radius * 1.01 + self.target.length();
         let far = self.distance + reach;
         let near = (self.distance - reach).max(far * 1e-4);
+        Mat4::perspective_rh(Self::angle(aspect), aspect, near, far)
+    }
+
+    /// The line that goes from the camera through a spot on the screen, as a
+    /// start and a direction. The spot is given from -1 to 1, to the right and
+    /// up.
+    pub fn line_through(&self, spot: Vec2, aspect: f32) -> (Vec3, Vec3) {
+        let forward = -self.direction();
+        let right = Vec3::new(-self.yaw.sin(), self.yaw.cos(), 0.0);
+        let up = right.cross(forward);
+        let height = (Self::angle(aspect) / 2.0).tan();
+        let direction = forward + (right * spot.x * aspect + up * spot.y) * height;
+        (self.target - forward * self.distance, direction)
+    }
+
+    /// The angle between the top and the bottom of the view.
+    fn angle(aspect: f32) -> f32 {
         // In a tall narrow view the width is what must fit the model.
-        let vertical = if aspect < 1.0 {
+        if aspect < 1.0 {
             2.0 * ((FIELD_OF_VIEW / 2.0).tan() / aspect).atan()
         } else {
             FIELD_OF_VIEW
-        };
-        Mat4::perspective_rh(vertical, aspect, near, far)
+        }
     }
 
     /// From the target toward the camera.
@@ -164,6 +180,22 @@ mod tests {
         let mut camera = start.clone();
         camera.turn(Vec2::new(0.0, 0.2));
         assert!(on_screen(&camera, 1.0, near_side).y < -0.01);
+    }
+
+    #[test]
+    fn a_line_through_a_spot_is_seen_as_that_spot() {
+        let mut camera = Camera::fitting(10.0);
+        camera.turn(Vec2::new(0.5, 0.2));
+        camera.pan(Vec2::new(0.1, -0.2));
+        for aspect in [0.4, 1.7] {
+            for spot in [Vec2::ZERO, Vec2::new(0.9, -0.3), Vec2::new(-0.5, 0.8)] {
+                let (start, direction) = camera.line_through(spot, aspect);
+                for distance in [camera.distance, camera.distance * 1.2] {
+                    let seen = on_screen(&camera, aspect, start + direction * distance);
+                    assert!((seen.truncate() - spot).length() < 1e-3, "{spot} {seen}");
+                }
+            }
+        }
     }
 
     #[test]

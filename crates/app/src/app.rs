@@ -13,6 +13,7 @@ use stowbench_engine::{Command, Format, OPENS, Progress};
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
 use crate::leave::{self, Leaving, Next, Step};
+use crate::paint::{PaintTool, PaletteStep, swatch};
 use crate::rebuild::RebuildTool;
 use crate::repair::RepairTool;
 use crate::resize::ResizeTool;
@@ -40,6 +41,7 @@ enum Tool {
     Repair,
     Rebuild,
     Simplify,
+    Paint,
 }
 
 pub struct StowBench {
@@ -49,6 +51,7 @@ pub struct StowBench {
     repair: RepairTool,
     rebuild: RebuildTool,
     simplify: SimplifyTool,
+    paint: PaintTool,
     check: CheckPanel,
     session: Session,
     camera: Camera,
@@ -75,6 +78,7 @@ struct Asked {
     undo: bool,
     redo: bool,
     change: Option<Command>,
+    palette: Option<PaletteStep>,
     apply_preview: bool,
 }
 
@@ -101,6 +105,7 @@ impl StowBench {
             repair: RepairTool::default(),
             rebuild: RebuildTool::default(),
             simplify: SimplifyTool::default(),
+            paint: PaintTool::default(),
             check: CheckPanel::default(),
             session: Session::default(),
             camera: Camera::fitting(1.0),
@@ -261,8 +266,9 @@ impl StowBench {
                 .on_hover_text(text::SAVE_HINT)
                 .clicked();
         });
-        let can_change = self.can_change();
-        let history = self.session.model().filter(|_| can_change);
+        let is_opening = self.session.opening().is_some();
+        let model = self.session.model();
+        let history = model.filter(|model| !is_opening && !model.is_busy());
         let history = history.map(|model| &model.history);
         ui.columns_const(|[left, right]| {
             for (ui, name, keys, change, pressed) in [
@@ -300,6 +306,7 @@ impl StowBench {
             (Tool::Repair, text::TOOL_REPAIR),
             (Tool::Rebuild, text::TOOL_REBUILD),
             (Tool::Simplify, text::TOOL_SIMPLIFY),
+            (Tool::Paint, text::TOOL_PAINT),
         ] {
             ui.selectable_value(&mut self.tool, tool, name);
         }
@@ -453,6 +460,12 @@ impl StowBench {
                 (asked.change, asked.apply_preview) = self.simplify.show(ui, model, unit);
             });
         }
+        if self.tool == Tool::Paint {
+            ui.add_space(16.0);
+            ui.add_enabled_ui(!is_opening, |ui| {
+                asked.palette = self.paint.show(ui, model);
+            });
+        }
         ui.add_space(16.0);
         if self.check.show(ui, model, &mut self.camera) {
             let context = ui.ctx().clone();
@@ -475,7 +488,8 @@ impl StowBench {
             ui.add_space(4.0);
             ui.label(RichText::new(note).small());
         }
-        if !model.model().palette.is_empty() {
+        // The paint tool has a list of its own.
+        if !model.model().palette.is_empty() && self.tool != Tool::Paint {
             ui.add_space(16.0);
             filament_list(ui, model);
         }
@@ -498,7 +512,7 @@ impl StowBench {
     }
 
     /// Returns true if the person asked to choose a file.
-    fn model_view(&mut self, ui: &mut egui::Ui) -> bool {
+    fn model_view(&mut self, ui: &mut egui::Ui, asked: &mut Asked) -> bool {
         let rect = ui.available_rect_before_wrap();
         let mut choose = false;
         self.view_size = (rect.size() * ui.ctx().pixels_per_point()).into();
@@ -524,6 +538,9 @@ impl StowBench {
                 egui::WidgetInfo::labeled(egui::Role::Canvas, true, text::VIEW_LABEL)
             });
             self.move_camera(ui, &response);
+            if self.tool == Tool::Paint {
+                self.paint_on_click(ui, &response, asked);
+            }
             if rect.width() >= 1.0 && rect.height() >= 1.0 {
                 let mark = self.check.mark().filter(|_| has_marks);
                 let to_camera = self.camera.view();
@@ -633,6 +650,39 @@ impl StowBench {
         choose
     }
 
+    /// Fills the area that was clicked.
+    fn paint_on_click(&self, ui: &egui::Ui, response: &egui::Response, asked: &mut Asked) {
+        let Some(model) = self.session.model() else {
+            return;
+        };
+        if model.model().palette.is_empty() {
+            return;
+        }
+        if response.hovered() && !response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        let Some(spot) = response.interact_pointer_pos() else {
+            return;
+        };
+        if !response.clicked_by(PointerButton::Primary) || !self.can_change() {
+            return;
+        }
+        let rect = response.rect;
+        let spot = (spot - rect.center()) / rect.size() * 2.0;
+        let aspect = rect.width() / rect.height();
+        let (start, direction) = self.camera.line_through(Vec2::new(spot.x, -spot.y), aspect);
+        // The camera looks at a model with its middle at zero.
+        let middle = glam::DVec3::from(model.bounds.center().map(f64::from));
+        let start = start.as_dvec3() + middle;
+        let target =
+            model
+                .model()
+                .first_hit(start.into(), direction.as_dvec3().into(), &model.visible);
+        if let Some(target) = target {
+            asked.change = self.paint.click(model.model(), target);
+        }
+    }
+
     fn move_camera(&mut self, ui: &egui::Ui, response: &egui::Response) {
         if response.clicked() || response.drag_started() {
             response.request_focus();
@@ -723,6 +773,7 @@ impl eframe::App for StowBench {
             model.start_check(move || repaint.request_repaint());
             self.camera = Camera::fitting(radius(model));
             self.resize.start_over();
+            self.paint.start_over();
             let title = text::window_title(&model.file_name);
             context.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
@@ -777,7 +828,7 @@ impl eframe::App for StowBench {
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let background = ui.visuals().extreme_bg_color;
             ui.painter().rect_filled(ui.max_rect(), 0.0, background);
-            asked.open |= self.model_view(ui);
+            asked.open |= self.model_view(ui, &mut asked);
         });
 
         if asked.undo {
@@ -786,6 +837,8 @@ impl eframe::App for StowBench {
             self.edit(&context, OpenModel::redo);
         } else if asked.apply_preview {
             self.edit(&context, OpenModel::apply_preview);
+        } else if let Some((change, step)) = asked.palette {
+            self.edit(&context, |model| model.change_palette(change, step));
         } else if let Some(change) = asked.change {
             match change {
                 // This is quick, and the panel has checked that it will work.
@@ -850,16 +903,7 @@ fn filament_list(ui: &mut egui::Ui, model: &OpenModel) {
     long_list(ui, "filaments", model.model().palette.len(), |ui, index| {
         let filament = &model.model().palette[index];
         ui.horizontal(|ui| {
-            let size = egui::Vec2::splat(ui.spacing().icon_width);
-            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            let [red, green, blue] = filament.color;
-            ui.painter().rect(
-                rect,
-                2.0,
-                egui::Color32::from_rgb(red, green, blue),
-                ui.visuals().widgets.noninteractive.fg_stroke,
-                egui::StrokeKind::Inside,
-            );
+            swatch(ui, filament.color);
             let name = text::filament(index + 1, filament.name.as_deref());
             ui.label(&name).on_hover_text(&name);
         });

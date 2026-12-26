@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use stowbench_engine::{
     Amount, Bounds, CheckError, Command, EditError, Format, History, Mesh, MeshCheck, Model,
-    OpenError, Place, ProblemKind, Progress, SaveError, expect_memory, open_file_with,
-    save_copy_with, simplify_model,
+    OpenError, PaletteChange, Place, ProblemKind, Progress, SaveError, expect_memory,
+    open_file_with, save_copy_with, simplify_model,
 };
 
 use crate::text;
@@ -44,13 +45,20 @@ pub struct OpenModel {
     report: Option<Report>,
     rebuilt: Option<Rebuilt>,
     preview: Option<Preview>,
+    /// The last change to the palette, with the step it belongs to.
+    palette_step: Option<(u64, Arc<Model>)>,
 }
+
+/// A fill is usually done sooner than this. Showing its progress would only
+/// make the window flicker.
+const SOON: Duration = Duration::from_millis(300);
 
 type Checked = (Arc<Mesh>, Arc<MeshCheck>);
 
 /// A change that is made in the background. It stops when this is dropped.
 struct Changing {
     command: Command,
+    started: Instant,
     progress: Progress,
     result: Receiver<Result<(Model, ViewModel, f64), String>>,
     /// The problems from before the change.
@@ -294,6 +302,7 @@ impl OpenModel {
         };
         self.changing = Some(Changing {
             command: command.clone(),
+            started: Instant::now(),
             progress: progress.clone(),
             result,
             before,
@@ -329,6 +338,32 @@ impl OpenModel {
         });
     }
 
+    /// True if a change is being made that takes a while.
+    pub fn is_busy(&self) -> bool {
+        self.changing.as_ref().is_some_and(|changing| {
+            !matches!(changing.command, Command::Fill { .. }) || changing.started.elapsed() > SOON
+        })
+    }
+
+    /// Changes the palette. Changes with the same `step` are undone together.
+    pub fn change_palette(&mut self, change: PaletteChange, step: u64) -> bool {
+        let command = Command::Palette(change);
+        let Ok(changed) = command.run(self.model()) else {
+            return false;
+        };
+        let last = self.palette_step.take();
+        let continues =
+            last.is_some_and(|(last, model)| last == step && Arc::ptr_eq(&model, self.model()));
+        if continues {
+            self.history.put_instead(command, changed);
+        } else {
+            self.history.put(command, changed);
+        }
+        self.palette_step = Some((step, Arc::clone(self.model())));
+        self.refresh();
+        true
+    }
+
     /// The change that is being made, and how far it is.
     pub fn changing(&self) -> Option<(&Command, &Progress)> {
         let changing = self.changing.as_ref()?;
@@ -361,12 +396,13 @@ impl OpenModel {
                 return;
             }
             let old_triangles = self.model().triangle_count();
-            let now = self.model().parts.iter().map(|part| &part.mesh);
-            let is_same = now
-                .zip(model.parts.iter().map(|part| &part.mesh))
-                .all(|(old, new)| Arc::ptr_eq(old, new));
-            // A repair that found nothing it could do is not a step to undo.
-            if !is_same || !matches!(changing.command, Command::Repair { .. }) {
+            // A repair that found nothing it could do is not a step to undo,
+            // and neither is a fill of an area that has that color.
+            let can_be_nothing = matches!(
+                changing.command,
+                Command::Repair { .. } | Command::Fill { .. }
+            );
+            if !can_be_nothing || !is_same(self.model(), &model) {
                 self.history.put(changing.command.clone(), model);
             }
             let model = self.history.model();
@@ -490,6 +526,16 @@ impl OpenModel {
         self.view = Arc::new(ViewModel::new(model, self.bounds, Some(&self.view)));
         self.visible.resize(model.parts.len(), true);
     }
+}
+
+/// True if a change left everything as it was.
+fn is_same(old: &Model, new: &Model) -> bool {
+    let mut parts = old.parts.iter().zip(&new.parts);
+    parts.all(|(old, new)| {
+        Arc::ptr_eq(&old.mesh, &new.mesh)
+            && old.filament == new.filament
+            && old.paint.as_ref().map(Arc::as_ptr) == new.paint.as_ref().map(Arc::as_ptr)
+    })
 }
 
 pub struct Problem {
@@ -776,6 +822,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
         report: None,
         rebuilt: None,
         preview: None,
+        palette_step: None,
     })
 }
 
@@ -783,6 +830,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
 mod tests {
     use super::*;
     use std::fs;
+    use stowbench_engine::{Filament, FilamentNumber, FillArea, Target};
 
     const TRIANGLE: &str = "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 4 0 0\nvertex 0 3 0\nendloop\nendfacet\nendsolid a\n";
 
@@ -879,6 +927,52 @@ mod tests {
             done.recv().unwrap();
             model.update_check();
         }
+    }
+
+    #[test]
+    fn painting_is_undone_step_by_step() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("paint.stl", TRIANGLE)));
+        let model = session.model_mut().unwrap();
+        let filament = |green| Filament {
+            name: None,
+            profile: None,
+            color: [255, green, 0],
+        };
+        let add = PaletteChange::Add(vec![filament(0), filament(1)]);
+        assert!(model.change_palette(add, 1));
+        // Dragging through colors is one step.
+        let number = FilamentNumber::new(2).unwrap();
+        for green in 2..9 {
+            let filament = filament(green);
+            model.change_palette(PaletteChange::Change { number, filament }, 2);
+        }
+        assert_eq!(model.model().palette[1].color, [255, 8, 0]);
+
+        let fill = Command::Fill {
+            target: Target {
+                part: 0,
+                triangle: 0,
+                along: [0.3; 2],
+            },
+            filament: number,
+            area: FillArea::Connected,
+        };
+        change_and_wait(model, fill.clone());
+        assert!(model.model().uses(number));
+        // It has that color now, so there is nothing more to undo.
+        change_and_wait(model, fill);
+        assert!(model.undo());
+        assert!(!model.model().uses(number));
+        assert_eq!(model.model().palette[1].color, [255, 8, 0]);
+        assert!(model.undo());
+        assert_eq!(model.model().palette[1].color, [255, 1, 0]);
+        // After undo, the same step does not go on.
+        let filament = filament(20);
+        model.change_palette(PaletteChange::Change { number, filament }, 2);
+        assert!(model.undo() && model.undo());
+        assert!(model.model().palette.is_empty() && !model.is_changed());
+        assert!(!model.undo());
     }
 
     fn repair_and_wait(model: &mut OpenModel) {
