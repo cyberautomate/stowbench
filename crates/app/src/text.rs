@@ -12,6 +12,7 @@ pub const TOOLS: &str = "Tools";
 pub const TOOL_VIEW: &str = "View";
 pub const TOOL_RESIZE: &str = "Resize";
 pub const TOOL_REPAIR: &str = "Repair";
+pub const TOOL_REBUILD: &str = "Rebuild";
 
 pub const UNDO: &str = "Undo";
 pub const UNDO_HINT: &str = "Ctrl+Z";
@@ -49,9 +50,23 @@ pub const REPAIR_PIECES_TINY: &str = "Choose tiny ones";
 pub const REPAIR_PIECES_TINY_HINT: &str = "Less than 1 mm in every direction";
 pub const REPAIR_PIECES_NONE: &str = "Choose none";
 pub const REPAIR_APPLY: &str = "Repair";
-pub const REPAIR_RUNNING: &str = "Repairing…";
 pub const REPAIR_DONE: &str = "What changed:";
 pub const REPAIR_NO_CHANGE: &str = "Nothing could be repaired.";
+
+pub const REBUILD_ABOUT: &str = "For models that Repair can't fix. Wraps a new closed surface around the model, and copies the colors.";
+pub const REBUILD_WARNING: &str = "Details smaller than the size below become softer or disappear, such as thin walls and small text.";
+pub const REBUILD_DETAIL: &str = "Smallest detail to keep";
+pub const REBUILD_DETAIL_ABOUT: &str =
+    "A smaller size follows the model more closely, but gives more triangles and takes longer.";
+pub const REBUILD_PARTS: &str = "Parts to rebuild";
+pub const REBUILD_PARTS_ABOUT: &str = "The other parts stay as they are.";
+pub const REBUILD_NO_PARTS: &str = "Choose at least one part.";
+pub const REBUILD_LARGE: &str = "That is a lot. The model may turn slowly afterward.";
+pub const REBUILD_APPLY: &str = "Rebuild";
+pub const REBUILD_DONE: &str = "Compare";
+pub const REBUILD_BEFORE: &str = "Before";
+pub const REBUILD_AFTER: &str = "After";
+
 pub const ERROR_CHANGE: &str = "Could not change the model";
 pub const ERROR_CHANGE_UNEXPECTED: &str =
     "Something went wrong inside StowBench. The model has not been changed.";
@@ -152,6 +167,7 @@ problem report on the project page.
 pub const ERROR_UNEXPECTED: &str =
     "Something went wrong inside StowBench while opening this file. The file has not been changed.";
 pub const ERROR_GRAPHICS_LIMIT: &str = "This model has more detail than your graphics card can show. Use another program to simplify it first.";
+pub const ERROR_CHANGE_GRAPHICS_LIMIT: &str = "The new model would have more detail than your graphics card can show. Choose a larger detail size.";
 pub const ERROR_SAVE_UNEXPECTED: &str = "Something went wrong inside StowBench while saving. If there was already a file with this name, it has not been changed.";
 pub const ERROR_START: &str =
     "StowBench could not start its 3D view. Updating your graphics driver may help.";
@@ -262,7 +278,7 @@ pub fn left(number: usize) -> String {
         ("problems are", "them")
     };
     format!(
-        "{} {problems} left that can't be repaired automatically. Click {them} in the mesh check to see where.",
+        "{} {problems} left that can't be repaired automatically. Click {them} in the mesh check to see where, or try Rebuild.",
         count(number)
     )
 }
@@ -317,7 +333,30 @@ pub fn change(command: &Command) -> &'static str {
     match command {
         Command::Resize(_) => "resize",
         Command::Repair { .. } => "repair",
+        Command::Rebuild { .. } => "rebuild",
     }
+}
+
+/// What the app is busy with.
+pub fn running(command: &Command) -> &'static str {
+    match command {
+        Command::Resize(_) => "Resizing…",
+        Command::Repair { .. } => "Repairing…",
+        Command::Rebuild { .. } => "Rebuilding…",
+    }
+}
+
+/// Says how many triangles a rebuild will give. The number is a guess, so it
+/// is rounded.
+pub fn rebuild_estimate(triangles: usize) -> String {
+    let digits = triangles.max(1).ilog10();
+    let step = 10_usize.pow(digits.saturating_sub(1));
+    let rounded = (triangles + step / 2) / step * step;
+    format!("Gives about {} triangles.", count(rounded))
+}
+
+pub fn triangles_changed(old: usize, new: usize) -> String {
+    format!("{} triangles before, {} after.", count(old), count(new))
 }
 
 /// Up to two digits after the point, and none that say nothing.

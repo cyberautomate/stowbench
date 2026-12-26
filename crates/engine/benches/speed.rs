@@ -159,6 +159,19 @@ fn main() {
     }
     let repair = Command::Repair { remove: Vec::new() };
     results.measure("Repair", || drop(repair.run(&model).unwrap()));
+    // A ring of the usual size gets about as many triangles as it had.
+    let longest = model
+        .bounds()
+        .unwrap()
+        .size()
+        .into_iter()
+        .fold(0.0, f32::max);
+    let detail = f64::from(longest) / 220.0;
+    let rebuild = Command::Rebuild {
+        detail,
+        parts: vec![0],
+    };
+    results.measure("Rebuild", || drop(rebuild.run(&model).unwrap()));
     drop(model);
     results.measure("Open an STL", || drop(open(file("copy.stl"))));
     results.measure("Open a 3MF", || drop(open(file("copy.3mf"))));

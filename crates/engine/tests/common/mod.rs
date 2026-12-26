@@ -8,7 +8,7 @@ pub mod package;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use stowbench_engine::{OpenError, Opened, open_file};
+use stowbench_engine::{Mesh, MeshCheck, Model, OpenError, Opened, ProblemKind, open_file};
 
 pub type Triangle = [[f32; 3]; 3];
 
@@ -85,4 +85,46 @@ pub fn survives_random_damage(name: &str, originals: &[Vec<u8>], rounds: usize) 
 pub fn sample_path(name: &str) -> PathBuf {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files");
     folder.join(name)
+}
+
+/// An STL file with these triangles.
+pub fn stl(triangles: &[Triangle]) -> Vec<u8> {
+    let mut bytes = vec![0; 80];
+    bytes.extend((triangles.len() as u32).to_le_bytes());
+    for triangle in triangles {
+        bytes.extend([0; 12]);
+        for value in triangle.as_flattened() {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0; 2]);
+    }
+    bytes
+}
+
+pub fn model(triangles: &[Triangle]) -> Model {
+    open_as("model.stl", stl(triangles)).unwrap().model
+}
+
+/// What the mesh check finds in the first part.
+pub fn found(model: &Model) -> Vec<(ProblemKind, usize)> {
+    let check = MeshCheck::of(&model.parts[0].mesh).unwrap();
+    let problems = check.problems.iter();
+    problems.map(|found| (found.kind, found.count)).collect()
+}
+
+pub fn corners(mesh: &Mesh) -> impl Iterator<Item = [[f64; 3]; 3]> {
+    let points = mesh.points();
+    let triangles = mesh.triangles().iter();
+    triangles.map(|t| t.map(|corner| points[corner as usize].map(f64::from)))
+}
+
+/// The volume of the first part.
+pub fn volume(model: &Model) -> f64 {
+    corners(&model.parts[0].mesh)
+        .map(|[a, b, c]| {
+            (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                / 6.0
+        })
+        .sum()
 }
