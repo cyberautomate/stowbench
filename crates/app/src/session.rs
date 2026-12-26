@@ -758,23 +758,26 @@ mod tests {
         assert!(!model.undo());
     }
 
-    /// Waits for the check, and then for a repair and the next check.
-    fn repair_and_wait(model: &mut OpenModel) {
+    fn check_and_wait(model: &mut OpenModel) {
         let (sender, done) = channel();
-        let again = sender.clone();
         model.start_check(move || sender.send(()).unwrap());
-        done.recv().unwrap();
-        model.update_check();
+        // Nothing runs if every mesh was checked before.
+        if matches!(model.check_state(), CheckState::Running(_)) {
+            done.recv().unwrap();
+            model.update_check();
+        }
+    }
+
+    fn repair_and_wait(model: &mut OpenModel) {
+        check_and_wait(model);
+        let (sender, done) = channel();
         let repair = Command::Repair { remove: Vec::new() };
-        let last = again.clone();
-        model.start_change(repair, move || again.send(()).unwrap());
+        model.start_change(repair, move || sender.send(()).unwrap());
         assert!(model.changing().is_some());
         done.recv().unwrap();
         assert_eq!(model.update_change(), Some(Ok(())));
         assert!(model.changing().is_none());
-        model.start_check(move || last.send(()).unwrap());
-        done.recv().unwrap();
-        model.update_check();
+        check_and_wait(model);
     }
 
     #[test]
