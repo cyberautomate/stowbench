@@ -7,8 +7,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
 
 use stowbench_engine::{
-    Bounds, CheckError, Command, EditError, Format, History, Mesh, MeshCheck, Model, OpenError,
-    Place, ProblemKind, Progress, SaveError, expect_memory, open_file_with, save_copy_with,
+    Amount, Bounds, CheckError, Command, EditError, Format, History, Mesh, MeshCheck, Model,
+    OpenError, Place, ProblemKind, Progress, SaveError, expect_memory, open_file_with,
+    save_copy_with, simplify_model,
 };
 
 use crate::text;
@@ -42,6 +43,7 @@ pub struct OpenModel {
     changing: Option<Changing>,
     report: Option<Report>,
     rebuilt: Option<Rebuilt>,
+    preview: Option<Preview>,
 }
 
 type Checked = (Arc<Mesh>, Arc<MeshCheck>);
@@ -50,7 +52,7 @@ type Checked = (Arc<Mesh>, Arc<MeshCheck>);
 struct Changing {
     command: Command,
     progress: Progress,
-    result: Receiver<Result<(Model, ViewModel), String>>,
+    result: Receiver<Result<(Model, ViewModel, f64), String>>,
     /// The problems from before the change.
     before: Vec<(ProblemKind, usize)>,
 }
@@ -76,6 +78,24 @@ pub struct Rebuilt {
     pub old_view: Arc<ViewModel>,
     pub old_triangles: usize,
     pub shows_old: bool,
+}
+
+/// A simpler model that is only shown so far.
+pub struct Preview {
+    amount: Amount,
+    /// The model it was made from.
+    base: Arc<Model>,
+    model: Arc<Model>,
+    pub view: Arc<ViewModel>,
+    /// How far the surface has moved at most, in millimetres.
+    pub moved: f64,
+    pub shows_old: bool,
+}
+
+impl Preview {
+    pub fn triangles(&self) -> usize {
+        self.model.triangle_count()
+    }
 }
 
 /// What a repair did.
@@ -262,7 +282,8 @@ impl OpenModel {
         self.check = CheckState::Done(Arc::new(findings));
     }
 
-    /// Makes a change in the background. `on_done` is called from another
+    /// Makes a change in the background. Simplifying only gives a
+    /// [`Preview`], and leaves the model as it is. `on_done` is called from another
     /// thread when there is something to collect.
     pub fn start_change(&mut self, command: Command, on_done: impl FnOnce() + Send + 'static) {
         let progress = Progress::default();
@@ -282,25 +303,29 @@ impl OpenModel {
         thread::spawn(move || {
             let _done = OnDrop(Some(on_done));
             let sender = sender;
-            let changed = command.run_with(&model, &progress.part(0.0, 0.9));
+            let progress = progress.part(0.0, 0.9);
+            let changed = match command {
+                Command::Simplify(amount) => simplify_model(&model, amount, &progress),
+                _ => command
+                    .run_with(&model, &progress)
+                    .map(|changed| (changed, 0.0)),
+            };
             // The receiver is gone if the change is no longer wanted.
-            let _ = sender.send(
-                changed
-                    .map_err(|error| error.to_string())
-                    .and_then(|changed| {
-                        // It still has to be drawn and checked.
-                        let needed = changed
-                            .triangle_count()
-                            .saturating_mul(BYTES_FOR_EACH_TRIANGLE);
-                        expect_memory(needed).map_err(|_| EditError::OutOfMemory.to_string())?;
-                        let bounds = changed.bounds().unwrap_or(bounds);
-                        let view = ViewModel::new(&changed, bounds, Some(&old_view));
-                        if !viewport::can_show(&view) {
-                            return Err(text::ERROR_CHANGE_GRAPHICS_LIMIT.to_owned());
-                        }
-                        Ok((changed, view))
-                    }),
-            );
+            let _ = sender.send(changed.map_err(|error| error.to_string()).and_then(
+                |(changed, moved)| {
+                    // It still has to be drawn and checked.
+                    let needed = changed
+                        .triangle_count()
+                        .saturating_mul(BYTES_FOR_EACH_TRIANGLE);
+                    expect_memory(needed).map_err(|_| EditError::OutOfMemory.to_string())?;
+                    let bounds = changed.bounds().unwrap_or(bounds);
+                    let view = ViewModel::new(&changed, bounds, Some(&old_view));
+                    if !viewport::can_show(&view) {
+                        return Err(text::ERROR_CHANGE_GRAPHICS_LIMIT.to_owned());
+                    }
+                    Ok((changed, view, moved))
+                },
+            ));
         });
     }
 
@@ -323,7 +348,18 @@ impl OpenModel {
             Err(TryRecvError::Disconnected) => Err(text::ERROR_CHANGE_UNEXPECTED.to_owned()),
         };
         let mut changing = self.changing.take()?;
-        Some(result.map(|(model, view)| {
+        Some(result.map(|(model, view, moved)| {
+            if let Command::Simplify(amount) = changing.command {
+                self.preview = Some(Preview {
+                    amount,
+                    base: Arc::clone(self.model()),
+                    model: Arc::new(model),
+                    view: Arc::new(view),
+                    moved,
+                    shows_old: false,
+                });
+                return;
+            }
             let old_triangles = self.model().triangle_count();
             let now = self.model().parts.iter().map(|part| &part.mesh);
             let is_same = now
@@ -356,6 +392,35 @@ impl OpenModel {
                 _ => None,
             };
         }))
+    }
+
+    /// The simpler model, if it was made from the model that is open now.
+    pub fn preview(&self) -> Option<&Preview> {
+        let preview = self.preview.as_ref()?;
+        Arc::ptr_eq(&preview.base, self.model()).then_some(preview)
+    }
+
+    pub fn preview_mut(&mut self) -> Option<&mut Preview> {
+        self.preview().is_some().then_some(self.preview.as_mut())?
+    }
+
+    pub fn discard_preview(&mut self) {
+        self.preview = None;
+    }
+
+    /// Makes the simpler model the real one. Returns false if there is none.
+    pub fn apply_preview(&mut self) -> bool {
+        if self.preview().is_none() {
+            return false;
+        }
+        let Some(preview) = self.preview.take() else {
+            return false;
+        };
+        let command = Command::Simplify(preview.amount);
+        self.history.put(command, preview.model);
+        self.view = preview.view;
+        self.refresh();
+        true
     }
 
     /// The last rebuild, if the model is still as it left it.
@@ -417,6 +482,7 @@ impl OpenModel {
     fn refresh(&mut self) {
         // After undo and redo it is another model, so this only takes memory.
         self.rebuilt = None;
+        self.preview = None;
         let model = self.history.model();
         if let Some(bounds) = model.bounds() {
             self.bounds = bounds;
@@ -709,6 +775,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
         changing: None,
         report: None,
         rebuilt: None,
+        preview: None,
     })
 }
 
@@ -849,6 +916,33 @@ mod tests {
         assert!(model.undo());
         assert!(model.rebuilt().is_none());
         assert!(Arc::ptr_eq(model.model(), &old));
+    }
+
+    #[test]
+    fn a_simpler_model_is_only_shown_until_it_is_applied() {
+        let mut session = Session::default();
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/problems.stl");
+        assert!(open_and_wait(&mut session, path.into()));
+        let model = session.model_mut().unwrap();
+        let old = Arc::clone(model.model());
+        let simplify = Command::Simplify(Amount::Change(0.05));
+        change_and_wait(model, simplify.clone());
+        assert!(Arc::ptr_eq(model.model(), &old) && !model.is_changed());
+        let preview = model.preview().unwrap();
+        let triangles = preview.triangles();
+        assert!(triangles < old.triangle_count() && preview.moved <= 0.05);
+
+        assert!(model.apply_preview());
+        assert_eq!(model.model().triangle_count(), triangles);
+        assert!(model.preview().is_none() && !model.apply_preview());
+        assert_eq!(model.history.can_undo(), Some(&simplify));
+        assert!(model.undo());
+        assert!(Arc::ptr_eq(model.model(), &old));
+
+        // A preview of another model is of no use.
+        change_and_wait(model, simplify);
+        model.apply(Command::Resize([2.0; 3])).unwrap();
+        assert!(model.preview().is_none());
     }
 
     #[test]

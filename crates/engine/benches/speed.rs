@@ -13,10 +13,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use stowbench_engine::{Command, Format, History, MeshCheck, Model, Slicer, open_file, save_copy};
+use stowbench_engine::{
+    Amount, Command, Format, History, MeshCheck, Model, Slicer, open_file, save_copy,
+};
 
 /// Opening must stay under this many seconds.
 const MOST_SECONDS: f64 = 5.0;
+/// Simplifying takes longer, because every step depends on the ones before it.
+const MOST_SECONDS_TO_SIMPLIFY: f64 = 30.0;
 /// An ordinary laptop has 8 GB, and Windows needs a good part of that.
 const MOST_MEGABYTES: usize = 2000;
 
@@ -47,6 +51,7 @@ struct Results {
     table: String,
     has_limits: bool,
     problems: Vec<String>,
+    most_seconds: f64,
 }
 
 impl Results {
@@ -59,7 +64,7 @@ impl Results {
         let seconds = start.elapsed().as_secs_f64();
         let megabytes = (MOST.load(Ordering::Relaxed) - before) / 1_000_000;
         let _ = writeln!(self.table, "| {name} | {seconds:.2} s | {megabytes} MB |");
-        if self.has_limits && (seconds > MOST_SECONDS || megabytes > MOST_MEGABYTES) {
+        if self.has_limits && (seconds > self.most_seconds || megabytes > MOST_MEGABYTES) {
             self.problems
                 .push(format!("{name} took {seconds:.2} s and {megabytes} MB"));
         }
@@ -139,6 +144,7 @@ fn main() {
         table: String::from("| Job | Time | Memory set aside |\n|---|---|---|\n"),
         has_limits,
         problems: Vec::new(),
+        most_seconds: MOST_SECONDS,
     };
     let open = |path: PathBuf| -> Model { open_file(&path).unwrap().model };
     let model = results.measure("Open an OBJ", || open(file("source.obj")));
@@ -172,6 +178,10 @@ fn main() {
         parts: vec![0],
     };
     results.measure("Rebuild", || drop(rebuild.run(&model).unwrap()));
+    results.most_seconds = MOST_SECONDS_TO_SIMPLIFY;
+    let simplify = Command::Simplify(Amount::Share(0.5));
+    results.measure("Simplify to half", || drop(simplify.run(&model).unwrap()));
+    results.most_seconds = MOST_SECONDS;
     drop(model);
     results.measure("Open an STL", || drop(open(file("copy.stl"))));
     results.measure("Open a 3MF", || drop(open(file("copy.3mf"))));

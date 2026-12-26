@@ -216,7 +216,7 @@ pub fn read_length(text: &str, unit: Unit) -> Result<f64, &'static str> {
 }
 
 /// Reads a number that is more than zero, and may end in one of `endings`.
-fn read_number(text: &str, endings: &[&str]) -> Result<f64, &'static str> {
+pub fn read_number(text: &str, endings: &[&str]) -> Result<f64, &'static str> {
     let text = text.trim().to_lowercase();
     let ending = endings.iter().find_map(|ending| text.strip_suffix(ending));
     let text = ending.unwrap_or(&text).trim();

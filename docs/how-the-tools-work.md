@@ -199,9 +199,31 @@ If the result would have more than 20 million triangles, or needs more memory th
 
 *Ticket: [simplify](https://github.com/cyberautomate/stowbench/issues/22)*
 
-**What you do:** choose how many triangles to keep, or how far the surface may move.
+Simplify makes a model lighter, so that slicers handle it more easily. It helps most after a rebuild, or with models from a 3D scanner.
 
-**What happens:** StowBench removes triangles where they matter least. A flat wall needs only a few, so flat areas go first and curved areas keep more. Lines between colors are protected.
+**What you do:** choose **Simplify** on the left, and then one of two ways to say how far to go:
+
+- **Largest change** is how far the surface may move, in millimetres or inches. StowBench leaves out as many triangles as it can within that. This is the best choice if the shape matters most.
+- **Share to keep** is a percentage of the triangles. This is useful if a program can't handle more than a certain number.
+
+Press **Preview**. The model doesn't change yet: you see the simpler one, with its number of triangles and the largest distance that the surface has moved. Switch between **Before** and **After** to compare them. Then press **Apply**, or **Discard** to go back. After applying, **Undo** still brings the old model back.
+
+**What happens:**
+
+1. StowBench looks for the edge between two points that matters least, and pulls those two points together into one. The triangles beside that edge disappear. Then it takes the next edge, and so on.
+2. To know what matters, every point remembers the flat surfaces that it used to be on. In a flat area a point can move without leaving them, so flat areas lose their triangles first. At a sharp edge it can't.
+3. A step is skipped if it would make a hole, fold the surface over, or make it touch itself. That is why a closed model stays closed.
+4. With **Largest change**, StowBench also keeps track of where every old point ended up, and skips a step that would move the surface too far.
+5. At the end it measures the distance between the old and the new surface, in both directions. If that is more than you allowed, it starts again and is more careful.
+
+**Colors:** a line between two colors is treated like a sharp edge. It can get simpler too, but only within the same largest change. Where paint divides a triangle into smaller pieces, such as at the edge of a brush stroke, that triangle stays exactly as it is.
+
+**What to expect:**
+
+- The distance is measured at the points, at the middle of edges and at the middle of triangles. In between, it can be slightly more.
+- With a very small share, small details disappear. The preview shows the distance, so you can judge that before you apply it.
+- Each part of a model is simplified by itself, and all parts are included.
+- Large models take a while: about 10 seconds for 2 million triangles to half, and up to a minute for a largest change. You can cancel it.
 
 ## Paint
 
