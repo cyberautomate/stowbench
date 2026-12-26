@@ -1,6 +1,6 @@
 # How the tools work
 
-This page explains what each tool does and what happens inside it. Opening, viewing, checking, resizing, repairing, rebuilding, simplifying and saving are built, with undo and redo. So are the palette, fill and brush of the Paint tool. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
+This page explains what each tool does and what happens inside it. Opening, viewing, checking, resizing, repairing, rebuilding, simplifying and saving are built, with undo and redo. So is the Paint tool. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
 
 Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
 
@@ -229,17 +229,15 @@ Press **Preview**. The model doesn't change yet: you see the simpler one, with i
 
 *Tickets: [palette and fill](https://github.com/cyberautomate/stowbench/issues/23), [brush](https://github.com/cyberautomate/stowbench/issues/24), [sharp edges and height](https://github.com/cyberautomate/stowbench/issues/25)*
 
-*Palette, fill and brush are ready. Sharp edges and height come next.*
-
-**What you do:** choose **Paint** on the left, choose a filament and a way to paint on the right. Then click the model, or drag on it with the brush.
+**What you do:** choose **Paint** on the left, choose a filament and a way to paint on the right. Then click the model, drag on it with the brush, or choose the heights of a band.
 
 | Way to paint | What it colors | Good for |
 |---|---|---|
 | Fill the connected area | Everything around the spot that has the same color now | Changing an area that is already painted, or one loose piece |
 | Fill the whole part | The part, whatever colors it has | Models with several parts, and starting again |
 | Brush | Wherever you drag | Eyes, spots and corrections |
-| Sharp edges *(planned)* | Everything up to the next sharp bend | Letters, panels and buttons |
-| Height *(planned)* | Everything between two levels | Stripes, and printers that change filament by layer |
+| Fill up to sharp edges | Everything around the spot, up to where the surface bends sharply | Letters, panels, buttons and a whole hull |
+| Band between two heights | Everything between two levels, in all parts | Stripes, and printers that change filament by layer |
 
 ### The palette
 
@@ -249,7 +247,7 @@ The palette is the list of filaments that you print with. The numbers are the on
 - **Color** and **Name** change the chosen filament everywhere it is used.
 - **Remove** takes it off the list, and the filaments after it move up one number. If the model uses it, StowBench asks which filament takes its place.
 
-Every fill, every brush stroke and every change to the palette is one step for **Undo**. Dragging through many colors counts as one step.
+Every fill, band, brush stroke and change to the palette is one step for **Undo**. Dragging through many colors counts as one step.
 
 **Good to know:** a filament name that you type is kept in a 3MF for "Another program". Bambu Studio, OrcaSlicer and PrusaSlicer show the names of their own filament profiles instead. The save window says so.
 
@@ -265,15 +263,27 @@ The brush colors only the side that you can see, and only what is connected to t
 
 **Good to know:** color is always on the outside of a surface. The backs of surfaces, which you see through a hole or where a face is flipped, are shown in one reddish color and can't be brushed. **Repair** closes holes and turns most flipped faces around.
 
+### Sharp edges
+
+**Angle** says how sharp an edge must be to stop the fill, from 1 to 90 degrees. Point at the model to see the area in the filament's color, and click to paint it. Moving the mouse away shows the model as it is.
+
+- **A small angle** stops at gentle bends too, such as the flat sides of a box with rounded corners.
+- **A large angle** goes over everything but the sharpest edges. At 90 degrees it goes round the corners of a box.
+- The fill covers whatever colors are inside the area, and colors whole triangles. It needs the same moment to get ready as the brush.
+
+### Height band
+
+**Top** and **Bottom** are heights above the bottom of the model, in millimetres or inches. Drag the sliders or type a number. The model shows the band at once, in the filament's color, and **Paint the band** paints it. The band goes through all parts, and divides triangles at its edges, so the edge is straight even on a large flat side.
+
 ### How it works
 
 Paint is stored separately from the shape, so painting never changes the model's form.
 
-A click is a straight line from your eye into the model. StowBench finds the first triangle that the line goes through, in the parts that you can see. From there the fill goes from triangle to triangle across the edges that they share, and stops where the color is different. It doesn't jump to another part, or to a loose piece that only looks connected.
+A click is a straight line from your eye into the model. StowBench finds the first triangle that the line goes through, in the parts that you can see. From there the fill goes from triangle to triangle across the edges that they share, and stops where the color is different. It doesn't jump to another part, or to a loose piece that only looks connected. A fill up to sharp edges goes the same way, but compares the direction of each two triangles instead of their color.
 
 A flat wall may be only two large triangles. Paint can divide a triangle into smaller pieces, so a brush stroke has a smooth edge even there. A fill follows those pieces exactly. Only the paint is divided. The triangles that make the shape stay the same.
 
-The brush is a ball that rolls along your stroke. From the triangle under the mouse, StowBench goes to its neighbors for as long as they touch the ball and face you. A triangle that is completely inside gets the color as a whole. One that is partly inside is divided into four, and the pieces at the edge are divided again, until they are about a tenth of the brush's radius. The smallest pieces are between 0.05 and 0.25 mm, because a printer can't follow anything finer. Pieces with the same color are joined again. *([Why paint works this way](adr/0005-paint-can-divide-triangles.md))*
+The brush is a ball that rolls along your stroke. From the triangle under the mouse, StowBench goes to its neighbors for as long as they touch the ball and face you. A triangle that is completely inside gets the color as a whole. One that is partly inside is divided into four, and the pieces at the edge are divided again, until they are about a tenth of the brush's radius. The smallest pieces are between 0.05 and 0.25 mm, because a printer can't follow anything finer. Pieces with the same color are joined again. A band divides triangles at its edges in the same way, into pieces of 0.05 mm, which is thinner than a layer. *([Why paint works this way](adr/0005-paint-can-divide-triangles.md))*
 
 ## Cut
 

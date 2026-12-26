@@ -4,6 +4,7 @@
 //! `docs/architecture.md` for how it fits with the app, and `GLOSSARY.md` for
 //! the words used here.
 
+mod band;
 mod brush;
 mod check;
 mod color;
@@ -24,7 +25,8 @@ mod stl;
 mod threemf;
 mod tree;
 
-pub use brush::{Dab, Hit, Surfaces};
+pub use band::Band;
+pub use brush::{Dab, Hit, Surfaces, fill_area};
 pub use check::{CheckError, MeshCheck, MeshProblem, Place, ProblemKind};
 pub use color::{FillArea, PaletteChange, Target};
 pub use edit::{Amount, Command, EditError, History, Piece, estimate_rebuild, simplify_model};

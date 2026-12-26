@@ -45,6 +45,7 @@ pub struct OpenModel {
     report: Option<Report>,
     rebuilt: Option<Rebuilt>,
     preview: Option<Preview>,
+    paint_preview: Option<PaintPreview>,
     /// The model after the last change that can go on, with the step it
     /// belongs to.
     last_step: Option<(u64, Arc<Model>)>,
@@ -104,6 +105,22 @@ pub struct Preview {
 impl Preview {
     pub fn triangles(&self) -> usize {
         self.model.triangle_count()
+    }
+}
+
+/// What a change to the paint would give, shown before it is made.
+pub struct PaintPreview {
+    pub command: Command,
+    /// The model it was made from.
+    base: Arc<Model>,
+    model: Arc<Model>,
+    pub view: Arc<ViewModel>,
+}
+
+impl PaintPreview {
+    /// False if it would change nothing.
+    pub fn changes(&self) -> bool {
+        !is_same(&self.base, &self.model)
     }
 }
 
@@ -384,6 +401,44 @@ impl OpenModel {
         self.put_step(Command::Brush(stroke.to_vec()), model, step);
         self.rebuilt = None;
         self.preview = None;
+    }
+
+    /// Shows what a change to the paint would give, without making it.
+    pub fn show_paint(&mut self, command: Command, model: Model) {
+        let view = ViewModel::new(&model, self.bounds, Some(&self.view));
+        self.paint_preview = Some(PaintPreview {
+            command,
+            base: Arc::clone(self.model()),
+            model: Arc::new(model),
+            view: Arc::new(view),
+        });
+    }
+
+    /// The change to the paint that is shown, if it was made from the model
+    /// that is open now.
+    pub fn paint_preview(&self) -> Option<&PaintPreview> {
+        let preview = self.paint_preview.as_ref()?;
+        Arc::ptr_eq(&preview.base, self.model()).then_some(preview)
+    }
+
+    pub fn hide_paint(&mut self) {
+        self.paint_preview = None;
+    }
+
+    /// Makes the change to the paint that is shown. Returns false if there is
+    /// none, or if it changes nothing.
+    pub fn apply_paint(&mut self) -> bool {
+        if !self.paint_preview().is_some_and(PaintPreview::changes) || self.is_busy() {
+            return false;
+        }
+        let Some(preview) = self.paint_preview.take() else {
+            return false;
+        };
+        self.history.put(preview.command, preview.model);
+        self.view = preview.view;
+        self.rebuilt = None;
+        self.preview = None;
+        true
     }
 
     /// Shows what the brush painted. The shape is the same, so nothing else has
@@ -858,6 +913,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
         report: None,
         rebuilt: None,
         preview: None,
+        paint_preview: None,
         last_step: None,
     })
 }
@@ -866,7 +922,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
 mod tests {
     use super::*;
     use std::fs;
-    use stowbench_engine::{Filament, FilamentNumber, FillArea, Target};
+    use stowbench_engine::{Band, Filament, FilamentNumber, FillArea, Target};
 
     const TRIANGLE: &str = "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 4 0 0\nvertex 0 3 0\nendloop\nendfacet\nendsolid a\n";
 
@@ -963,6 +1019,44 @@ mod tests {
             done.recv().unwrap();
             model.update_check();
         }
+    }
+
+    #[test]
+    fn a_paint_preview_is_applied_as_one_step() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("band.stl", TRIANGLE)));
+        let model = session.model_mut().unwrap();
+        let white = Filament {
+            name: None,
+            profile: None,
+            color: [255; 3],
+        };
+        assert!(model.change_palette(PaletteChange::Add(vec![white.clone(), white]), 1));
+        let bare = Arc::clone(model.model());
+        let band = |from| {
+            Command::Band(Band {
+                from,
+                to: 9.0,
+                filament: FilamentNumber::new(2).unwrap(),
+            })
+        };
+        // Above the model, it changes nothing.
+        let above = band(5.0);
+        model.show_paint(above.clone(), above.run(&bare).unwrap());
+        assert!(!model.paint_preview().unwrap().changes());
+        assert!(!model.apply_paint());
+
+        let around = band(-1.0);
+        model.show_paint(around.clone(), around.run(&bare).unwrap());
+        assert_eq!(**model.model(), *bare);
+        assert!(model.apply_paint());
+        assert_ne!(**model.model(), *bare);
+        assert!(model.paint_preview().is_none() && !model.apply_paint());
+        // A preview of another model is of no use.
+        model.show_paint(above.clone(), above.run(model.model()).unwrap());
+        assert!(model.undo());
+        assert_eq!(**model.model(), *bare);
+        assert!(model.paint_preview().is_none() && !model.apply_paint());
     }
 
     #[test]

@@ -102,7 +102,7 @@ impl BrushTool {
         };
     }
 
-    /// Shows the size, and how far the preparations are.
+    /// Shows the size.
     pub fn show(&mut self, ui: &mut egui::Ui, unit: Unit) {
         let mut size = self.size / unit.in_millimetres();
         ui.horizontal(|ui| {
@@ -117,6 +117,10 @@ impl BrushTool {
             }
         });
         ui.label(egui::RichText::new(text::BRUSH_HINT).small());
+    }
+
+    /// Shows how far the preparations are, or that they failed.
+    pub fn show_preparing(&mut self, ui: &mut egui::Ui) {
         if let Some(preparing) = &self.preparing {
             ui.label(text::BRUSH_PREPARING);
             if progress_bar(ui, &preparing.progress, text::CANCEL) {
@@ -136,6 +140,17 @@ impl BrushTool {
     pub fn resize(&mut self, scroll: f32) {
         let factor = f64::from(scroll * 0.004).exp();
         self.size = (self.size * factor).clamp(SIZES[0], SIZES[1]);
+    }
+
+    /// What it takes to paint on a model quickly. There is none until it is
+    /// ready.
+    pub fn surfaces(
+        &mut self,
+        context: &egui::Context,
+        model: &Arc<Model>,
+    ) -> Option<Arc<Surfaces>> {
+        self.prepare(context, model)
+            .then(|| self.surfaces.clone())?
     }
 
     /// Gets ready to paint on a model. Returns true if that is done.

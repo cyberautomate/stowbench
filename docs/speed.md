@@ -33,7 +33,7 @@ To run the same test yourself:
 cargo bench --bench speed
 ```
 
-These were the results on 2026-12-25 (the brush on 2026-12-26), on a Linux computer with 4 processor cores. "Memory set aside" is the most that StowBench asked for during the job, on top of the open model. It asks for a little more than it needs, to find out early if there is enough.
+These were the results on 2026-12-25 (painting on 2026-12-26), on a Linux computer with 4 processor cores. "Memory set aside" is the most that StowBench asked for during the job, on top of the open model. It asks for a little more than it needs, to find out early if there is enough.
 
 | Job | Time | Memory set aside |
 |---|---|---|
@@ -53,8 +53,10 @@ These were the results on 2026-12-25 (the brush on 2026-12-26), on a Linux compu
 | Get the brush ready | 1.48 s | 500 MB |
 | 100 steps of a brush stroke, 3 mm wide | 0.03 s | 1 MB |
 | 100 steps of a brush stroke, 30 mm wide | 1.84 s | 2 MB |
+| Fill up to sharp edges, all of it, shown before a click | 0.43 s | 52 MB |
+| Paint a band | 0.06 s | 4 MB |
 | Resize | less than 0.01 s | none |
 
-A fast brush stroke needs a few steps for each picture on the screen.
+A fast brush stroke needs a few steps for each picture on the screen. A fill up to sharp edges is worked out again only when the mouse leaves the area that is shown.
 
 Saving takes longer than opening, because StowBench reads every copy again to make sure it is right.

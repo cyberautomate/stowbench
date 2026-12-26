@@ -1,7 +1,11 @@
 //! The paint tool: its panel, and what the person chose there.
 
 use eframe::egui::{self, RichText, Sense};
-use stowbench_engine::{Command, Filament, FilamentNumber, FillArea, Model, PaletteChange, Target};
+use std::sync::Arc;
+
+use stowbench_engine::{
+    Band, Command, Filament, FilamentNumber, FillArea, Model, PaletteChange, Target, fill_area,
+};
 
 use crate::app::{long_list, progress_bar};
 use crate::brush::{BrushTool, Seen};
@@ -23,11 +27,17 @@ const COLORS: [[u8; 3]; 10] = [
     [0x8A, 0x5A, 0x34],
 ];
 
-#[derive(Default)]
 pub struct PaintTool {
     /// The position of the filament to paint with.
     chosen: usize,
     way: Way,
+    /// How far the surface may bend inside an edge fill, in degrees.
+    degrees: u8,
+    /// The bottom and top of the band, as heights above the bottom of the
+    /// model, in millimetres. There are none until the person chooses it.
+    band: Option<[f64; 2]>,
+    /// The triangles of the part that the last edge fill would color.
+    edge_area: Option<Vec<bool>>,
     brush: BrushTool,
     /// What is in the name box while the person types there.
     name: Option<String>,
@@ -37,15 +47,29 @@ pub struct PaintTool {
     step: u64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Way {
-    Fill(FillArea),
+    #[default]
+    Connected,
+    Part,
+    Edges,
+    Band,
     Brush,
 }
 
-impl Default for Way {
+impl Default for PaintTool {
     fn default() -> Self {
-        Self::Fill(FillArea::Connected)
+        Self {
+            chosen: 0,
+            way: Way::default(),
+            degrees: 30,
+            band: None,
+            edge_area: None,
+            brush: BrushTool::default(),
+            name: None,
+            is_removing: false,
+            step: 0,
+        }
     }
 }
 
@@ -57,6 +81,8 @@ impl PaintTool {
     pub fn start_over(&mut self) {
         *self = Self {
             way: self.way,
+            degrees: self.degrees,
+            band: self.band,
             brush: std::mem::take(&mut self.brush),
             step: self.step + 1,
             ..Self::default()
@@ -66,7 +92,13 @@ impl PaintTool {
     /// Does the same when another file was opened.
     pub fn forget_model(&mut self) {
         self.start_over();
+        self.band = None;
         self.brush.forget_model();
+    }
+
+    /// True if the model shows what a click or the panel would paint.
+    pub fn has_preview(&self) -> bool {
+        matches!(self.way, Way::Edges | Way::Band)
     }
 
     pub fn has_brush(&self) -> bool {
@@ -81,8 +113,10 @@ impl PaintTool {
 
     /// The change for a click on the model.
     pub fn click(&self, model: &Model, target: Target) -> Option<Command> {
-        let Way::Fill(area) = self.way else {
-            return None;
+        let area = match self.way {
+            Way::Connected => FillArea::Connected,
+            Way::Part => FillArea::Part,
+            _ => return None,
         };
         Some(Command::Fill {
             target,
@@ -109,6 +143,70 @@ impl PaintTool {
         brush.update(ui, response, seen, model, filament, step)
     }
 
+    /// Shows what an edge fill would color, where the mouse is, and paints it
+    /// with a click.
+    pub fn hover_edges(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        seen: &Seen<'_>,
+        model: &mut OpenModel,
+    ) {
+        if self.way != Way::Edges {
+            return;
+        }
+        let Some(filament) = self.filament_for(model.model()) else {
+            return;
+        };
+        let Some(surfaces) = self.brush.surfaces(ui.ctx(), model.model()) else {
+            return;
+        };
+        let hit = response.hover_pos().and_then(|spot| {
+            let (start, direction) = seen.line_through(spot);
+            let visible = &model.visible;
+            surfaces.first_hit(model.model(), start.into(), direction.into(), visible)
+        });
+        let Some(hit) = hit else {
+            model.hide_paint();
+            self.edge_area = None;
+            return;
+        };
+        if !response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        let degrees = self.degrees;
+        let area = FillArea::Edges { degrees };
+        let is_shown = |command: &Command| match command {
+            Command::Fill {
+                target,
+                filament: shown,
+                area: shown_area,
+            } => target.part == hit.target.part && *shown == filament && *shown_area == area,
+            _ => false,
+        };
+        let is_inside = |area: &Vec<bool>| area.get(hit.target.triangle) == Some(&true);
+        let is_known = model
+            .paint_preview()
+            .is_some_and(|preview| is_shown(&preview.command))
+            && self.edge_area.as_ref().is_some_and(is_inside);
+        if !is_known {
+            let Some(found) = surfaces.edge_area(model.model(), hit.target, degrees) else {
+                return;
+            };
+            let new = fill_area(model.model(), hit.target.part, &found, filament);
+            let command = Command::Fill {
+                target: hit.target,
+                filament,
+                area,
+            };
+            model.show_paint(command, new);
+            self.edge_area = Some(found);
+        }
+        if response.clicked_by(egui::PointerButton::Primary) {
+            model.apply_paint();
+        }
+    }
+
     pub fn brush(&mut self) -> &mut BrushTool {
         &mut self.brush
     }
@@ -121,16 +219,18 @@ impl PaintTool {
         unit: Unit,
     ) -> Option<PaletteStep> {
         ui.heading(text::TOOL_PAINT);
-        if model.is_busy()
-            && let Some((command, progress)) = model.changing()
+        let open = model;
+        if open.is_busy()
+            && let Some((command, progress)) = open.changing()
         {
             ui.label(text::running(command));
             if progress_bar(ui, progress, text::CANCEL) {
-                model.cancel_change();
+                open.cancel_change();
             }
             return None;
         }
-        let model = model.model();
+        let model = Arc::clone(open.model());
+        let model = &*model;
         if model.palette.is_empty() {
             ui.label(text::PAINT_START_ABOUT);
             ui.add_space(4.0);
@@ -147,14 +247,35 @@ impl PaintTool {
         ui.add_space(8.0);
 
         ui.label(RichText::new(text::PAINT_WAY).strong());
-        let connected = Way::Fill(FillArea::Connected);
-        ui.radio_value(&mut self.way, connected, text::PAINT_CONNECTED)
-            .on_hover_text(text::PAINT_CONNECTED_HINT);
-        let part = Way::Fill(FillArea::Part);
-        ui.radio_value(&mut self.way, part, text::PAINT_PART);
-        ui.radio_value(&mut self.way, Way::Brush, text::PAINT_BRUSH);
-        if self.has_brush() {
-            self.brush.show(ui, unit);
+        let ways = [
+            (
+                Way::Connected,
+                text::PAINT_CONNECTED,
+                text::PAINT_CONNECTED_HINT,
+            ),
+            (Way::Part, text::PAINT_PART, text::PAINT_PART_HINT),
+            (Way::Edges, text::PAINT_EDGES, text::PAINT_EDGES_HINT),
+            (Way::Band, text::PAINT_BAND, text::PAINT_BAND_HINT),
+            (Way::Brush, text::PAINT_BRUSH, text::PAINT_BRUSH_HINT),
+        ];
+        for (way, name, hint) in ways {
+            ui.radio_value(&mut self.way, way, name).on_hover_text(hint);
+        }
+        match self.way {
+            Way::Brush => self.brush.show(ui, unit),
+            Way::Edges => {
+                ui.horizontal(|ui| {
+                    let label = ui.label(text::EDGES_ANGLE);
+                    let slider = egui::Slider::new(&mut self.degrees, 1..=90).suffix("°");
+                    ui.add(slider).labelled_by(label.id);
+                });
+                ui.label(RichText::new(text::EDGES_HINT).small());
+            }
+            Way::Band => self.band(ui, open, unit),
+            Way::Connected | Way::Part => {}
+        }
+        if matches!(self.way, Way::Brush | Way::Edges) {
+            self.brush.show_preparing(ui);
         }
         ui.add_space(8.0);
 
@@ -215,6 +336,51 @@ impl PaintTool {
             }
         }
         change.map(|change| (change, self.step))
+    }
+
+    /// Lets the person choose the band, shows it on the model, and paints it.
+    fn band(&mut self, ui: &mut egui::Ui, model: &mut OpenModel, unit: Unit) {
+        let Some(filament) = self.filament_for(model.model()) else {
+            return;
+        };
+        let height = f64::from(model.bounds.size()[2]);
+        let [mut bottom, mut top] = self.band.unwrap_or([height * 0.4, height * 0.6]);
+        let per_unit = unit.in_millimetres();
+        egui::Grid::new("band").num_columns(2).show(ui, |ui| {
+            for (name, value) in [(text::BAND_TOP, &mut top), (text::BAND_BOTTOM, &mut bottom)] {
+                let label = ui.label(name);
+                let mut shown = *value / per_unit;
+                let slider = egui::Slider::new(&mut shown, 0.0..=height / per_unit)
+                    .clamping(egui::SliderClamping::Never)
+                    .max_decimals(if unit == Unit::Inches { 3 } else { 2 })
+                    .suffix(format!(" {}", unit.symbol()));
+                if ui.add(slider).labelled_by(label.id).changed() {
+                    *value = shown * per_unit;
+                }
+                ui.end_row();
+            }
+        });
+        self.band = Some([bottom, top]);
+        ui.label(RichText::new(text::BAND_HINT).small());
+        let lowest = f64::from(model.bounds.min[2]);
+        let command = Command::Band(Band {
+            from: lowest + bottom.min(top),
+            to: lowest + bottom.max(top),
+            filament,
+        });
+        let is_shown = model
+            .paint_preview()
+            .is_some_and(|preview| preview.command == command);
+        if !is_shown && let Ok(new) = command.run(model.model()) {
+            model.show_paint(command, new);
+        }
+        let changes = model
+            .paint_preview()
+            .is_some_and(|preview| preview.changes());
+        let button = ui.add_enabled(changes, egui::Button::new(text::BAND_PAINT));
+        if button.clicked() {
+            model.apply_paint();
+        }
     }
 
     /// Asks which filament takes the place of the chosen one.

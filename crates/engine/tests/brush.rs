@@ -4,28 +4,11 @@ mod common;
 
 use std::f64::consts::PI;
 
+use common::paint::{Point, area, colored, pieces, white_box};
 use common::{box_triangles, folder, model};
 use stowbench_engine::{
-    Command, Dab, Filament, FilamentNumber, Format, Model, PaletteChange, Progress, Slicer,
-    Surfaces, open_file, save_copy,
+    Command, Dab, FilamentNumber, Format, Model, Progress, Slicer, Surfaces, open_file, save_copy,
 };
-
-type Point = [f64; 3];
-
-/// A box that is white and can be painted with red.
-fn white_box(size: [f32; 3]) -> Model {
-    colored(&model(&box_triangles([0.0; 3], size)))
-}
-
-fn colored(model: &Model) -> Model {
-    let filament = |color| Filament {
-        name: None,
-        profile: None,
-        color,
-    };
-    let add = PaletteChange::Add(vec![filament([255; 3]), filament([255, 0, 0])]);
-    Command::Palette(add).run(model).unwrap()
-}
 
 /// The dabs of a stroke that is drawn from straight above.
 fn stroke(model: &Model, radius: f64, filament: u16, path: &[[f64; 2]]) -> Vec<Dab> {
@@ -44,40 +27,6 @@ fn stroke(model: &Model, radius: f64, filament: u16, path: &[[f64; 2]]) -> Vec<D
         }
     });
     hits.collect()
-}
-
-/// Every piece of the first part that has the second filament, or that has
-/// not.
-fn pieces(model: &Model, is_red: bool) -> Vec<[Point; 3]> {
-    let part = &model.parts[0];
-    let mut found = Vec::new();
-    for (index, triangle) in part.mesh.triangles().iter().enumerate() {
-        let corners = triangle.map(|corner| part.mesh.points()[corner as usize]);
-        let mut add = |corners: [[f32; 3]; 3], filament: Option<FilamentNumber>| {
-            if (filament.or(part.filament) == FilamentNumber::new(2)) == is_red {
-                found.push(corners.map(|corner| part.placement.apply(corner).map(f64::from)));
-            }
-        };
-        match &part.paint {
-            Some(paint) => paint.pieces(index, corners, add),
-            None => add(corners, None),
-        }
-    }
-    found
-}
-
-fn area(pieces: &[[Point; 3]]) -> f64 {
-    let one = |[a, b, c]: &[Point; 3]| {
-        let [u, v]: [Point; 2] =
-            [b, c].map(|point| std::array::from_fn(|axis| point[axis] - a[axis]));
-        let across = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        across.iter().map(|value| value * value).sum::<f64>().sqrt() / 2.0
-    };
-    pieces.iter().map(one).sum()
 }
 
 #[test]

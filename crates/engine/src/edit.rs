@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
+use crate::band::Band;
 use crate::brush::{Dab, stroke};
 use crate::color::{FillArea, PaletteChange, Target, fill};
 use crate::model::{Mesh, Model, Part, Placement};
@@ -43,6 +44,8 @@ pub enum Command {
         filament: FilamentNumber,
         area: FillArea,
     },
+    /// Paints everything between two heights.
+    Band(Band),
     /// Paints with a round brush. These are the stretches of one stroke.
     Brush(Vec<Dab>),
     /// Changes the list of filaments.
@@ -138,6 +141,9 @@ impl Command {
             Self::Brush(dabs) => stroke(model, dabs, progress)
                 .map_err(|Cancelled| EditError::Cancelled)?
                 .ok_or(EditError::OutOfMemory),
+            Self::Band(band) => band
+                .paint(model, progress)
+                .map_err(|Cancelled| EditError::Cancelled),
             Self::Palette(change) => Ok(change.run(model)),
         }
     }
