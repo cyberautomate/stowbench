@@ -8,6 +8,7 @@ use glam::{Mat4, Vec3};
 use stowbench_engine::ProblemKind;
 
 use crate::app::progress_bar;
+use crate::brush::on_screen;
 use crate::camera::Camera;
 use crate::session::{CheckState, Finding, OpenModel};
 use crate::text;
@@ -185,15 +186,7 @@ impl CheckPanel {
             return;
         }
         let to_screen = to_screen * to_view(model, mark.part);
-        let place = |point: [f32; 3]| -> Option<Pos2> {
-            let at = to_screen * Vec3::from(point).extend(1.0);
-            // Anything behind the camera has no place on the screen.
-            (at.w > 0.0).then(|| {
-                let x = (at.x / at.w + 1.0) / 2.0 * rect.width();
-                let y = (1.0 - at.y / at.w) / 2.0 * rect.height();
-                rect.min + egui::vec2(x, y)
-            })
-        };
+        let place = |point: [f32; 3]| on_screen(to_screen, rect, point.into());
         let lines: Vec<[Pos2; 2]> = mark
             .lines
             .iter()

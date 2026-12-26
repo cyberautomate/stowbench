@@ -136,7 +136,7 @@ fn turned_parts_can_be_stretched_and_saved() {
                 let lean: f64 = rows.iter().map(|row| row[a] * row[b]).sum();
                 assert!(lean.abs() < 1e-6, "{rows:?}");
             }
-            assert_eq!(part.paint.as_ref().unwrap().whole()[2].unwrap().get(), 2);
+            assert_eq!(part.paint.as_ref().unwrap().whole(2).unwrap().get(), 2);
         }
     }
     std::fs::remove_dir_all(folder).unwrap();

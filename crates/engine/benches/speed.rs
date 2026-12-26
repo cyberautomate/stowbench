@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use stowbench_engine::{
-    Amount, Command, Filament, FilamentNumber, FillArea, Format, History, MeshCheck, Model,
-    PaletteChange, Slicer, open_file, save_copy,
+    Amount, Command, Dab, Filament, FilamentNumber, FillArea, Format, History, MeshCheck, Model,
+    PaletteChange, Progress, Slicer, Surfaces, open_file, save_copy,
 };
 
 /// Opening must stay under this many seconds.
@@ -122,6 +122,30 @@ fn write_3mf(path: &Path, main: &str) {
     archive.finish().unwrap();
 }
 
+/// Paints a stroke around the ring. As in the app, the model before each step
+/// is still in use.
+fn brush(model: &Model, surfaces: &Surfaces, radius: f64) {
+    let mut now = model.clone();
+    let mut from = None;
+    for step in 0..100 {
+        let turn = f64::from(step) * 0.01;
+        let eye = [turn.cos() * 40.0, turn.sin() * 40.0, 100.0];
+        let hit = surfaces.first_hit(&now, eye, [0.0, 0.0, -1.0], &[]);
+        let hit = hit.unwrap();
+        let dab = Dab {
+            hit,
+            from: from.replace(hit.point).unwrap_or(hit.point),
+            eye,
+            radius,
+            filament: FilamentNumber::new(2).unwrap(),
+        };
+        let mut next = now.clone();
+        surfaces.paint(&mut next, &dab);
+        now = next;
+    }
+    assert!(now.uses(FilamentNumber::new(2).unwrap()));
+}
+
 fn main() {
     let mut triangles = 2_000_000;
     let mut has_limits = false;
@@ -195,7 +219,16 @@ fn main() {
         };
         drop(fill.run(&colored).unwrap());
     });
-    drop(colored);
+    let surfaces = results.measure("Get the brush ready", || {
+        Surfaces::new(&colored, &Progress::default()).unwrap()
+    });
+    for (name, radius) in [
+        ("100 steps of a brush stroke, 3 mm wide", 1.5),
+        ("100 steps of a brush stroke, 30 mm wide", 15.0),
+    ] {
+        results.measure(name, || brush(&colored, &surfaces, radius));
+    }
+    drop((surfaces, colored));
     results.most_seconds = MOST_SECONDS_TO_SIMPLIFY;
     let simplify = Command::Simplify(Amount::Share(0.5));
     results.measure("Simplify to half", || drop(simplify.run(&model).unwrap()));

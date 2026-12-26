@@ -131,6 +131,54 @@ impl Tree {
         total / (4.0 * std::f32::consts::PI)
     }
 
+    /// Finds the first triangle that a line goes through, before a distance.
+    /// Returns its position in the original list, with how far it is along the
+    /// line, and where the line meets it. See [`through`].
+    pub fn first_hit(
+        &self,
+        start: [f64; 3],
+        direction: [f64; 3],
+        limit: f64,
+    ) -> Option<(u32, f64, [f64; 2])> {
+        let mut limit = limit;
+        let mut best = None;
+        // See `nearest_within`.
+        let mut waiting = [(0.0, 0); 64];
+        let mut count = 1;
+        while count > 0 {
+            count -= 1;
+            let (distance, index) = waiting[count];
+            if distance >= limit {
+                continue;
+            }
+            let Some(group) = self.groups.get(index) else {
+                continue;
+            };
+            if group.end - group.first > SMALL as u32 {
+                let first = index + 1;
+                let second = self.groups[first].next as usize;
+                let enter = |at: usize| self.groups[at].enter(start, direction);
+                let mut halves = [first, second].map(|at| (enter(at), at));
+                if halves[0].0 < halves[1].0 {
+                    halves.reverse();
+                }
+                waiting[count..count + 2].copy_from_slice(&halves);
+                count += 2;
+                continue;
+            }
+            for at in group.first as usize..group.end as usize {
+                let corners = self.triangles[at].map(|corner| corner.map(f64::from));
+                if let Some((distance, along)) = through(corners, start, direction)
+                    && distance < limit
+                {
+                    limit = distance;
+                    best = Some((self.original[at], distance, along));
+                }
+            }
+        }
+        best
+    }
+
     /// Returns `None` only if there are no triangles.
     pub fn nearest(&self, spot: Point) -> Option<Nearest> {
         self.nearest_within(spot, f32::INFINITY, 0.0)
@@ -237,6 +285,28 @@ impl Group {
         }
     }
 
+    /// How far along a line it enters the box around the group. This is
+    /// infinite if it doesn't.
+    fn enter(&self, start: [f64; 3], direction: [f64; 3]) -> f64 {
+        let (mut enter, mut leave) = (0.0_f64, f64::INFINITY);
+        for axis in 0..3 {
+            let (min, max) = (f64::from(self.min[axis]), f64::from(self.max[axis]));
+            // A little larger, because of rounding
+            let margin = (max.abs() + min.abs()) * 1e-9;
+            let (min, max) = (min - margin - start[axis], max + margin - start[axis]);
+            if direction[axis] == 0.0 {
+                if min > 0.0 || max < 0.0 {
+                    return f64::INFINITY;
+                }
+                continue;
+            }
+            let (one, other) = (min / direction[axis], max / direction[axis]);
+            enter = enter.max(one.min(other));
+            leave = leave.min(one.max(other));
+        }
+        if enter <= leave { enter } else { f64::INFINITY }
+    }
+
     /// The square of the distance to the box around the group.
     fn distance(&self, spot: Point) -> f32 {
         let way: Point = std::array::from_fn(|axis| {
@@ -264,6 +334,36 @@ fn view(triangle: &Triangle, spot: Point) -> f32 {
         + a[2] * (b[0] * c[1] - b[1] * c[0]);
     let below = la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb;
     (2.0 * volume.atan2(below)) as f32
+}
+
+/// Where a line goes through a triangle: how far along the line, and where on
+/// the triangle, as in [`crate::color::Target`]. See Möller and Trumbore,
+/// "Fast, Minimum Storage Ray/Triangle Intersection".
+pub(crate) fn through(
+    [a, b, c]: [[f64; 3]; 3],
+    start: [f64; 3],
+    direction: [f64; 3],
+) -> Option<(f64, [f64; 2])> {
+    // Without this, a line could slip through between two triangles.
+    const MARGIN: f64 = 1e-9;
+    let (ab, ac) = (minus_f64(b, a), minus_f64(c, a));
+    let across = cross_f64(direction, ac);
+    let size = dot_f64(ab, across);
+    if size == 0.0 {
+        return None;
+    }
+    let from = minus_f64(start, a);
+    let first = dot_f64(from, across) / size;
+    if !(-MARGIN..=1.0 + MARGIN).contains(&first) {
+        return None;
+    }
+    let other = cross_f64(from, ab);
+    let second = dot_f64(direction, other) / size;
+    if second < -MARGIN || first + second > 1.0 + MARGIN {
+        return None;
+    }
+    let distance = dot_f64(ac, other) / size;
+    (distance > 0.0).then_some((distance, [first, second]))
 }
 
 /// The spot on a triangle that is nearest to another spot.
@@ -309,6 +409,22 @@ pub(crate) fn dot(a: Point, b: Point) -> f32 {
 }
 
 pub(crate) fn cross(a: Point, b: Point) -> Point {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+pub(crate) fn minus_f64(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+pub(crate) fn dot_f64(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+pub(crate) fn cross_f64(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -364,6 +480,26 @@ mod tests {
                 assert!((found - expected).abs() < 0.05, "{found} at {distance}");
             }
         }
+    }
+
+    #[test]
+    fn groups_give_the_same_first_hit_as_all_triangles() {
+        let triangles = ball(20);
+        let tree = Tree::new(&triangles, &Progress::default()).unwrap();
+        let mut hits = 0;
+        for (start, end) in spots().zip(spots().skip(7)) {
+            let start = start.map(|value| f64::from(value) * 2.0);
+            let direction = minus_f64(end.map(f64::from), start);
+            let all = triangles.iter().filter_map(|triangle| {
+                let corners = triangle.map(|corner| corner.map(f64::from));
+                Some(through(corners, start, direction)?.0)
+            });
+            let found = tree.first_hit(start, direction, f64::INFINITY);
+            let expected = all.fold(f64::INFINITY, f64::min);
+            assert_eq!(found.map_or(f64::INFINITY, |(_, far, _)| far), expected);
+            hits += usize::from(found.is_some());
+        }
+        assert!((50..450).contains(&hits), "{hits}");
     }
 
     #[test]

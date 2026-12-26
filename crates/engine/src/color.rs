@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 use crate::model::{Mesh, Model, Part, Placement};
 use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Outline, Paint};
 use crate::progress::{Cancelled, Progress};
+use crate::tree::{cross_f64, dot_f64, minus_f64, through};
 
 /// A change to the list of filaments.
 #[derive(Clone, Debug, PartialEq)]
@@ -148,7 +149,7 @@ impl Model {
             let points = part.mesh.points();
             for (triangle, corners) in part.mesh.triangles().iter().enumerate() {
                 let corners = corners.map(|corner| points[corner as usize].map(f64::from));
-                if let Some((distance, along)) = hit(corners, start, direction)
+                if let Some((distance, along)) = through(corners, start, direction)
                     && distance < nearest
                 {
                     nearest = distance;
@@ -164,65 +165,27 @@ impl Model {
     }
 }
 
-fn minus(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-/// Where a line goes through a triangle: how far along the line, and where on
-/// the triangle. See Möller and Trumbore, "Fast, Minimum Storage Ray/Triangle
-/// Intersection".
-fn hit([a, b, c]: [[f64; 3]; 3], start: [f64; 3], direction: [f64; 3]) -> Option<(f64, [f64; 2])> {
-    // Without this, a line could slip through between two triangles.
-    const MARGIN: f64 = 1e-9;
-    let (ab, ac) = (minus(b, a), minus(c, a));
-    let across = cross(direction, ac);
-    let size = dot(ab, across);
-    if size == 0.0 {
-        return None;
-    }
-    let from = minus(start, a);
-    let first = dot(from, across) / size;
-    if !(-MARGIN..=1.0 + MARGIN).contains(&first) {
-        return None;
-    }
-    let other = cross(from, ab);
-    let second = dot(direction, other) / size;
-    if second < -MARGIN || first + second > 1.0 + MARGIN {
-        return None;
-    }
-    let distance = dot(ac, other) / size;
-    (distance > 0.0).then_some((distance, [first, second]))
-}
-
 impl Placement {
     /// Where a line in the model is in the mesh of a part. Returns `None` if
     /// the part is squashed flat.
-    fn inverse_line(&self, start: [f64; 3], direction: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
+    pub(crate) fn inverse_line(
+        &self,
+        start: [f64; 3],
+        direction: [f64; 3],
+    ) -> Option<([f64; 3], [f64; 3])> {
         let row = |at: usize| [self.0[at][0], self.0[at][1], self.0[at][2]];
         let [x, y, z] = [row(0), row(1), row(2)];
-        let volume = dot(x, cross(y, z));
+        let volume = dot_f64(x, cross_f64(y, z));
         if volume == 0.0 || !volume.is_finite() {
             return None;
         }
-        let columns = [cross(y, z), cross(z, x), cross(x, y)];
+        let columns = [cross_f64(y, z), cross_f64(z, x), cross_f64(x, y)];
         let back = |way: [f64; 3]| {
             std::array::from_fn(|axis| {
                 (0..3).map(|i| columns[i][axis] * way[i]).sum::<f64>() / volume
             })
         };
-        let moved = minus(start, self.0.map(|row| row[3]));
+        let moved = minus_f64(start, self.0.map(|row| row[3]));
         Some((back(moved), back(direction)))
     }
 }
@@ -346,7 +309,7 @@ impl<'a> Spread<'a> {
     /// that was done before or it has another filament.
     fn reach(&mut self, triangle: usize, areas: impl FnOnce(&Outline) -> Vec<u32>) {
         if !self.paint.is_divided(triangle) {
-            let filament = self.paint.whole()[triangle].or(self.own);
+            let filament = self.paint.whole(triangle).or(self.own);
             if filament == self.old && !self.whole[triangle] {
                 self.whole[triangle] = true;
                 self.waiting.push((triangle, 0));
@@ -367,14 +330,14 @@ impl<'a> Spread<'a> {
 }
 
 /// The triangles around every point of a mesh.
-struct Around {
+pub(crate) struct Around {
     /// Where the list of each point starts, and then the end of the last one.
     starts: Vec<u32>,
     triangles: Vec<u32>,
 }
 
 impl Around {
-    fn new(mesh: &Mesh) -> Self {
+    pub fn new(mesh: &Mesh) -> Self {
         let mut starts = vec![0_u32; mesh.points().len() + 1];
         let corners = mesh.triangles().as_flattened();
         for &corner in corners {
@@ -403,7 +366,7 @@ impl Around {
 
     /// The other triangles at an edge. Each comes with the side that touches
     /// it, and whether that side goes the same way.
-    fn across<'a>(
+    pub fn across<'a>(
         &'a self,
         mesh: &'a Mesh,
         triangle: usize,

@@ -117,7 +117,7 @@ fn areas(model: &Model) -> [f64; 3] {
     for (index, [a, b, c]) in corners(&part.mesh).enumerate() {
         let [u, v] = [minus(b, a), minus(c, a)];
         let area = (dot(u, u) * dot(v, v) - dot(u, v).powi(2)).max(0.0).sqrt() / 2.0;
-        let is_painted = paint.whole()[index].is_some();
+        let is_painted = paint.whole(index).is_some();
         areas[if paint.is_divided(index) {
             2
         } else {

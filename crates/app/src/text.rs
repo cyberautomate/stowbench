@@ -83,11 +83,17 @@ pub const ERROR_SHARE: &str = "Type less than 100.";
 
 pub const PAINT_START_ABOUT: &str = "This model has no colors yet. Start with two filaments: one for the whole model, and one to paint with. You can change them and add more.";
 pub const PAINT_START: &str = "Add filaments";
-pub const PAINT_ABOUT: &str = "Choose a filament, and then click the model.";
-pub const PAINT_AREA: &str = "A click colors";
-pub const PAINT_CONNECTED: &str = "The connected area";
+pub const PAINT_ABOUT: &str = "Choose a filament and a way to paint. Then paint on the model.";
+pub const PAINT_WAY: &str = "Way to paint";
+pub const PAINT_CONNECTED: &str = "Fill the connected area";
 pub const PAINT_CONNECTED_HINT: &str = "Everything around the spot that has the same color now";
-pub const PAINT_PART: &str = "The whole part";
+pub const PAINT_PART: &str = "Fill the whole part";
+pub const PAINT_BRUSH: &str = "Brush";
+pub const BRUSH_SIZE: &str = "Size";
+pub const BRUSH_HINT: &str = "Drag on the model to paint. To turn it, drag with the right mouse button, or start beside the model.";
+pub const BRUSH_PREPARING: &str = "Getting the brush ready…";
+pub const BRUSH_FAILED: &str = "The brush can't be used on this model yet, because getting it ready was stopped or needs more memory.";
+pub const BRUSH_AGAIN: &str = "Try again";
 pub const PAINT_ADD: &str = "Add";
 pub const PAINT_REMOVE: &str = "Remove";
 pub const PAINT_COLOR: &str = "Color";
@@ -154,6 +160,14 @@ pub const CONTROLS: [(&str, &str); 4] = [
     ("Turn", "Drag, or arrow keys"),
     ("Move", "Right-drag, or Shift+arrows"),
     ("Zoom", "Mouse wheel, or + and −"),
+    ("Reset", "Home"),
+];
+/// While the brush is in use.
+pub const BRUSH_CONTROLS: [(&str, &str); 5] = [
+    ("Turn", "Right-drag, or arrow keys"),
+    ("Move", "Shift+right-drag, or Shift+arrows"),
+    ("Zoom", "Mouse wheel, or + and −"),
+    ("Brush size", "Shift+mouse wheel"),
     ("Reset", "Home"),
 ];
 pub const VIEW_LABEL: &str = "3D view of the model";
@@ -363,6 +377,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Rebuild { .. } => "rebuild",
         Command::Simplify(_) => "simplify",
         Command::Fill { .. } => "fill",
+        Command::Brush(_) => "brush stroke",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
         Command::Palette(PaletteChange::Remove { .. }) => "remove filament",
@@ -376,7 +391,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Repair { .. } => "Repairing…",
         Command::Rebuild { .. } => "Rebuilding…",
         Command::Simplify(_) => "Simplifying…",
-        Command::Fill { .. } | Command::Palette(_) => "Painting…",
+        Command::Fill { .. } | Command::Brush(_) | Command::Palette(_) => "Painting…",
     }
 }
 

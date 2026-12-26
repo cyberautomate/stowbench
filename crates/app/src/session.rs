@@ -8,8 +8,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use stowbench_engine::{
-    Amount, Bounds, CheckError, Command, EditError, Format, History, Mesh, MeshCheck, Model,
-    OpenError, PaletteChange, Place, ProblemKind, Progress, SaveError, expect_memory,
+    Amount, Bounds, CheckError, Command, Dab, EditError, Format, History, Mesh, MeshCheck, Model,
+    OpenError, PaletteChange, Place, ProblemKind, Progress, SaveError, Surfaces, expect_memory,
     open_file_with, save_copy_with, simplify_model,
 };
 
@@ -45,8 +45,9 @@ pub struct OpenModel {
     report: Option<Report>,
     rebuilt: Option<Rebuilt>,
     preview: Option<Preview>,
-    /// The last change to the palette, with the step it belongs to.
-    palette_step: Option<(u64, Arc<Model>)>,
+    /// The model after the last change that can go on, with the step it
+    /// belongs to.
+    last_step: Option<(u64, Arc<Model>)>,
 }
 
 /// A fill is usually done sooner than this. Showing its progress would only
@@ -207,7 +208,7 @@ impl OpenModel {
             results,
         });
         thread::spawn(move || {
-            let _done = OnDrop(Some(on_done));
+            let _done = OnDrop::new(on_done);
             let sender = sender;
             let total: usize = wanted.iter().map(|mesh| mesh.triangles().len()).sum();
             let share = |done: usize| done as f32 / total as f32;
@@ -310,7 +311,7 @@ impl OpenModel {
         let model = Arc::clone(self.model());
         let (old_view, bounds) = (Arc::clone(&self.view), self.bounds);
         thread::spawn(move || {
-            let _done = OnDrop(Some(on_done));
+            let _done = OnDrop::new(on_done);
             let sender = sender;
             let progress = progress.part(0.0, 0.9);
             let changed = match command {
@@ -351,7 +352,15 @@ impl OpenModel {
         let Ok(changed) = command.run(self.model()) else {
             return false;
         };
-        let last = self.palette_step.take();
+        self.put_step(command, changed, step);
+        self.refresh();
+        true
+    }
+
+    /// Puts a change in the history. If the last one has the same step, this
+    /// takes its place.
+    fn put_step(&mut self, command: Command, changed: Model, step: u64) {
+        let last = self.last_step.take();
         let continues =
             last.is_some_and(|(last, model)| last == step && Arc::ptr_eq(&model, self.model()));
         if continues {
@@ -359,9 +368,29 @@ impl OpenModel {
         } else {
             self.history.put(command, changed);
         }
-        self.palette_step = Some((step, Arc::clone(self.model())));
-        self.refresh();
-        true
+        self.last_step = Some((step, Arc::clone(self.model())));
+    }
+
+    /// Paints the last dab of a stroke. All dabs are undone together. It is
+    /// not on the screen until [`Self::show_brush`].
+    pub fn brush(&mut self, surfaces: &Surfaces, stroke: &[Dab], step: u64) {
+        let mut model = Model::clone(self.model());
+        let is_changed = stroke
+            .last()
+            .is_some_and(|dab| surfaces.paint(&mut model, dab));
+        if !is_changed {
+            return;
+        }
+        self.put_step(Command::Brush(stroke.to_vec()), model, step);
+        self.rebuilt = None;
+        self.preview = None;
+    }
+
+    /// Shows what the brush painted. The shape is the same, so nothing else has
+    /// to follow. This happens many times in a second.
+    pub fn show_brush(&mut self) {
+        let view = ViewModel::new(self.model(), self.bounds, Some(&self.view));
+        self.view = Arc::new(view);
     }
 
     /// The change that is being made, and how far it is.
@@ -594,7 +623,7 @@ impl Session {
         thread::spawn(move || {
             // Runs even if opening panics, so the window is never left waiting.
             // Declared first so that the sender is already gone by then.
-            let _done = OnDrop(Some(on_done));
+            let _done = OnDrop::new(on_done);
             let sender = sender;
             // The receiver is gone if another file was opened since.
             let _ = sender.send(prepare(&path, file_name, &progress));
@@ -625,7 +654,7 @@ impl Session {
         let shown = progress.clone();
         let saved = Arc::clone(&model);
         let thread = thread::spawn(move || {
-            let _done = OnDrop(Some(on_done));
+            let _done = OnDrop::new(on_done);
             let sender = sender;
             let _ = sender.send(save_copy_with(
                 &model,
@@ -767,7 +796,14 @@ impl Session {
     }
 }
 
-struct OnDrop<F: FnOnce()>(Option<F>);
+/// Does something when it is dropped, also after a fault.
+pub struct OnDrop<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> OnDrop<F> {
+    pub fn new(action: F) -> Self {
+        Self(Some(action))
+    }
+}
 
 impl<F: FnOnce()> Drop for OnDrop<F> {
     fn drop(&mut self) {
@@ -822,7 +858,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
         report: None,
         rebuilt: None,
         preview: None,
-        palette_step: None,
+        last_step: None,
     })
 }
 
@@ -927,6 +963,49 @@ mod tests {
             done.recv().unwrap();
             model.update_check();
         }
+    }
+
+    #[test]
+    fn a_brush_stroke_is_one_step() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("brush.stl", TRIANGLE)));
+        let model = session.model_mut().unwrap();
+        let white = Filament {
+            name: None,
+            profile: None,
+            color: [255; 3],
+        };
+        assert!(model.change_palette(PaletteChange::Add(vec![white.clone(), white]), 1));
+        let bare = Arc::clone(model.model());
+        let surfaces = Surfaces::new(&bare, &Progress::default()).unwrap();
+        let paint = |model: &mut OpenModel, step| {
+            let mut stroke = Vec::new();
+            for x in [0.5, 1.0, 1.5] {
+                let eye = [x, 0.5, 9.0];
+                let hit = surfaces.first_hit(model.model(), eye, [0.0, 0.0, -1.0], &[]);
+                let hit = hit.unwrap();
+                stroke.push(Dab {
+                    hit,
+                    from: stroke.last().map_or(hit.point, |last: &Dab| last.hit.point),
+                    eye,
+                    radius: 0.2,
+                    filament: FilamentNumber::new(step as u16).unwrap(),
+                });
+                model.brush(&surfaces, &stroke, step);
+            }
+            Arc::clone(model.model())
+        };
+        let one = paint(model, 2);
+        assert_ne!(one, bare);
+        let two = paint(model, 1);
+        assert_ne!(two, one);
+
+        model.undo();
+        assert_eq!(*model.model(), one);
+        model.undo();
+        assert_eq!(*model.model(), bare);
+        model.redo();
+        assert_eq!(*model.model(), one);
     }
 
     #[test]
