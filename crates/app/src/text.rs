@@ -15,6 +15,26 @@ pub const TOOL_REPAIR: &str = "Repair";
 pub const TOOL_REBUILD: &str = "Rebuild";
 pub const TOOL_SIMPLIFY: &str = "Simplify";
 pub const TOOL_PAINT: &str = "Paint";
+pub const TOOL_CUT: &str = "Cut";
+pub const CUT_ABOUT: &str =
+    "Place the see-through plane, and cut the parts that are shown into two closed parts.";
+pub const CUT_REPAIR_FIRST: &str =
+    "The model has holes or other problems, so it can't be cut cleanly. Repair it first.";
+pub const CUT_TO_REPAIR: &str = "Go to Repair";
+pub const CUT_DIRECTION: &str = "Plane";
+pub const CUT_X_HINT: &str = "Stands up, facing left and right";
+pub const CUT_Y_HINT: &str = "Stands up, facing front and back";
+pub const CUT_Z_HINT: &str = "Lies flat";
+pub const CUT_TILT_ONE: &str = "Tilt";
+pub const CUT_TILT_OTHER: &str = "Tilt across";
+pub const CUT_POSITION: &str = "Position";
+pub const CUT_POSITION_HINT: &str = "How far the plane is from the middle of the model";
+pub const CUT_HIDDEN: &str = "Hidden parts are not cut.";
+pub const CUT_MISSES: &str = "The plane doesn't go through any part that is shown.";
+pub const CUT_BUTTON: &str = "Cut";
+pub const PART_SHOW: &str = "Show or hide this part";
+pub const PART_RENAME_HINT: &str = "Click to change its name";
+pub const NO_NAME: &str = "(no name)";
 
 pub const UNDO: &str = "Undo";
 pub const UNDO_HINT: &str = "Ctrl+Z";
@@ -144,6 +164,7 @@ pub const SLICER_OTHER: &str = "Another program";
 pub const SAVE_LOSSES: &str = "The copy won't have:";
 pub const SAVE_PRINTER: &str = "To show the colors, the slicer will open this file with a general printer. Choose your own printer there.";
 pub const SAVE_HIDDEN: &str = "Hidden parts are saved too.";
+pub const SAVE_ONLY_SHOWN: &str = "Save only the parts that are shown";
 pub const SAVE_CHOOSE: &str = "Choose where to save…";
 pub const CANCEL: &str = "Cancel";
 pub const UNSAVED_TITLE: &str = "Save your changes?";
@@ -393,6 +414,8 @@ pub fn change(command: &Command) -> &'static str {
         Command::Fill { .. } => "fill",
         Command::Brush(_) => "brush stroke",
         Command::Band(_) => "height band",
+        Command::Cut { .. } => "cut",
+        Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
         Command::Palette(PaletteChange::Remove { .. }) => "remove filament",
@@ -409,6 +432,8 @@ pub fn running(command: &Command) -> &'static str {
         Command::Fill { .. } | Command::Brush(_) | Command::Band(_) | Command::Palette(_) => {
             "Painting…"
         }
+        Command::Cut { .. } => "Cutting…",
+        Command::Rename { .. } => "Renaming…",
     }
 }
 

@@ -9,6 +9,7 @@ mod brush;
 mod camera;
 mod check_panel;
 mod crash;
+mod cut;
 mod leave;
 mod paint;
 mod rebuild;

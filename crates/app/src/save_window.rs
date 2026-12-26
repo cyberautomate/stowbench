@@ -10,6 +10,8 @@ use crate::text;
 pub struct SaveWindow {
     kind: Kind,
     slicer: Option<Slicer>,
+    /// True if hidden parts are left out.
+    only_shown: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,7 +25,9 @@ pub enum Answer {
     /// The window stays open.
     Undecided,
     Cancel,
-    Save(Format),
+    /// Saves in this format. The second says whether to leave out the parts
+    /// that are hidden.
+    Save(Format, bool),
 }
 
 impl SaveWindow {
@@ -32,6 +36,7 @@ impl SaveWindow {
             kind: Kind::ThreeMf,
             // People most likely go back to the slicer the file came from.
             slicer: Some(model.model().slicer.unwrap_or(Slicer::Bambu)),
+            only_shown: false,
         }
     }
 
@@ -92,13 +97,17 @@ impl SaveWindow {
             }
             if model.visible.contains(&false) {
                 ui.add_space(8.0);
-                ui.label(text::SAVE_HIDDEN);
+                ui.checkbox(&mut self.only_shown, text::SAVE_ONLY_SHOWN);
+                if !self.only_shown {
+                    ui.label(RichText::new(text::SAVE_HIDDEN).small());
+                }
             }
 
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 if ui.button(text::SAVE_CHOOSE).clicked() {
-                    answer = Answer::Save(self.format());
+                    let only_shown = self.only_shown && model.visible.contains(&false);
+                    answer = Answer::Save(self.format(), only_shown);
                 }
                 if ui.button(text::CANCEL).clicked() {
                     answer = Answer::Cancel;

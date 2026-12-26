@@ -25,7 +25,7 @@ There is no release yet. For each one, the results of the speed test on a real l
 
 ## Results for each change
 
-Every change to the code is measured on Windows. The results are in the summary of its checks on GitHub. The change is refused if opening, checking, repairing, rebuilding, painting or saving the 2 million triangles takes more than 5 seconds each, or needs more than 2 GB of memory. Simplifying them to half may take 30 seconds. The computers that do this have no graphics card, so turning is measured there but not judged.
+Every change to the code is measured on Windows. The results are in the summary of its checks on GitHub. The change is refused if opening, checking, repairing, rebuilding, painting, cutting or saving the 2 million triangles takes more than 5 seconds each, or needs more than 2 GB of memory. Simplifying them to half may take 30 seconds. The computers that do this have no graphics card, so turning is measured there but not judged.
 
 To run the same test yourself:
 
@@ -33,7 +33,7 @@ To run the same test yourself:
 cargo bench --bench speed
 ```
 
-These were the results on 2026-12-25 (painting on 2026-12-26), on a Linux computer with 4 processor cores. "Memory set aside" is the most that StowBench asked for during the job, on top of the open model. It asks for a little more than it needs, to find out early if there is enough.
+These were the results on 2026-12-25 (painting and cutting on 2026-12-26), on a Linux computer with 4 processor cores. "Memory set aside" is the most that StowBench asked for during the job, on top of the open model. It asks for a little more than it needs, to find out early if there is enough.
 
 | Job | Time | Memory set aside |
 |---|---|---|
@@ -55,6 +55,7 @@ These were the results on 2026-12-25 (painting on 2026-12-26), on a Linux comput
 | 100 steps of a brush stroke, 30 mm wide | 1.84 s | 2 MB |
 | Fill up to sharp edges, all of it, shown before a click | 0.43 s | 52 MB |
 | Paint a band | 0.06 s | 4 MB |
+| Cut a painted model in two | 0.67 s | 172 MB |
 | Resize | less than 0.01 s | none |
 
 A fast brush stroke needs a few steps for each picture on the screen. A fill up to sharp edges is worked out again only when the mouse leaves the area that is shown.

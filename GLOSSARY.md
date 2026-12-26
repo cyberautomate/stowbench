@@ -87,7 +87,7 @@ The division of a painted **Part** into one **Part** for each **Filament**.
 _Avoid_: Separate, explode
 
 **Cut Face**:
-The new surface that closes a **Part** where it was divided. Every **Cut Face** has a partner on another **Part**.
+The flat surface that closes a **Part** where it was divided. It gets the **Part**'s own **Filament**. The two **Cut Faces** of a **Cut** are partners, which connectors use to line up.
 _Avoid_: Cap, seam
 
 **Peg**:

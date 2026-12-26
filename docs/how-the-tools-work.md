@@ -1,6 +1,6 @@
 # How the tools work
 
-This page explains what each tool does and what happens inside it. Opening, viewing, checking, resizing, repairing, rebuilding, simplifying and saving are built, with undo and redo. So is the Paint tool. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
+This page explains what each tool does and what happens inside it. Opening, viewing, checking, resizing, repairing, rebuilding, simplifying and saving are built, with undo and redo. So are the Paint and Cut tools. The rest is planned. Each section links to its ticket, which has the full list of what "finished" means.
 
 Where a choice is still open, the section says **Not decided yet** and links to the question. Words such as **Part** and **Cut Face** are defined in the [glossary](../GLOSSARY.md).
 
@@ -289,16 +289,30 @@ The brush is a ball that rolls along your stroke. From the triangle under the mo
 
 *Ticket: [cut with a flat plane](https://github.com/cyberautomate/stowbench/issues/26)*
 
-**What you do:** move and tilt a see-through plane, then press Cut.
+**What you do:** choose **Cut** on the left. A see-through blue plane appears through the middle of the model, with an arrow that shows which way it faces. On the right:
+
+- **X**, **Y** and **Z** stand the plane up facing left and right, stand it up facing front and back, or lay it flat. Each one puts the plane back in the middle, with no tilt.
+- **Tilt** and **Tilt across** lean the plane up to 80 degrees in two directions.
+- **Position** moves the plane along its arrow, in millimetres or inches.
+
+Press **Cut**. Every part that is shown and crosses the plane becomes two parts. The part on the arrow's side comes first, and gets " (1)" after its name; the other gets " (2)". Hidden parts and parts the plane misses stay as they are, so you can hide a part to keep it whole. If the plane misses every part that is shown, StowBench says so and the button can't be pressed. Undo puts the parts back together.
+
+After a cut, the **Parts** list on the right has a box to show or hide each part. Hide one to see the cut face of the other. Click a name to change it, then type the new name and press Enter. Parts can be cut again, one at a time or together.
+
+**Saving the parts:** **Save a copy** saves all the parts in one file. To save one part alone, hide the others and tick **Save only the parts that are shown** in the save window. Do that once for each part. An STL or OBJ file has no parts, so all the parts saved in one are joined in a single mesh; a 3MF keeps them apart, with their names.
 
 **What happens:**
 
-1. Triangles that cross the plane are divided along it.
-2. The triangles are sorted into two parts, one for each side.
-3. Each part gets a flat cut face, which closes it.
-4. StowBench remembers that the two cut faces are partners, so that connectors line up later.
+1. StowBench works in each part's own space, so a part that is stretched or mirrored is cut in the right place.
+2. Each triangle that crosses the plane is divided along it, into a triangle on one side and a triangle and a four-sided piece, made of two triangles, on the other. A corner that lies on the plane, within a millionth of the part's size, counts as exactly on it, so no thin slivers are made.
+3. The triangles are sorted into two parts, one for each side.
+4. The cut leaves a hole in each part, in the shape of the plane's outline through it. The outline can have several loops: a ring cut across has an outer loop and an inner one. StowBench fills these loops with a flat cut face, using a triangulation that keeps every loop's edges (the `spade` library). Holes inside the outline, such as the middle of the ring, stay open.
+5. Paint on the outside is kept. A triangle that was divided gets its pieces' colors again; very fine paint is redrawn into pieces of 0.05 mm. The cut face gets the part's own filament, so it can be painted afterwards like any other surface.
+6. Both parts are checked again. Pieces of the model that are not connected to anything, such as a railing cut off at both ends, may appear as loose pieces; they are part of the model and print as they are.
 
-The model must be closed first, so a model with problems is sent to Repair.
+The model must be closed first. A model with holes, flipped triangles or edges shared by more than two triangles is sent to Repair, because its cut face can't be worked out. On 2 million triangles a cut takes well under a second. *([Why our own cut](adr/0009-our-own-plane-cut.md))*
+
+Later tools build on the cut: connectors put pegs in the cut faces of two partner parts.
 
 ## Split by color
 
