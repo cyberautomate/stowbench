@@ -23,7 +23,7 @@ use crate::open::{Note, OpenError, Opened};
 use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Paint, Spot};
 use crate::progress::Progress;
 use package::Package;
-pub(crate) use write::write;
+pub(crate) use write::{keeps_names_for_bambu, write};
 use xml::{ColorAt, Contents, Damaged, Object, Project, Settings};
 
 /// Where slicers describe the pieces of each object.

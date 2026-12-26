@@ -156,6 +156,95 @@ impl Paint {
         !self.divided.is_empty()
     }
 
+    pub(crate) fn uses(&self, number: FilamentNumber) -> bool {
+        let mut divided = self.divided.values().flat_map(|divided| &divided.0);
+        self.whole.contains(&Some(number))
+            || divided.any(|&step| step == Step::Covered(Some(number)))
+    }
+
+    /// The same paint with other filaments.
+    pub(crate) fn with_numbers(
+        &self,
+        new: impl Fn(FilamentNumber) -> Option<FilamentNumber>,
+    ) -> Self {
+        let mut all = Self {
+            whole: self.whole.iter().map(|old| old.and_then(&new)).collect(),
+            divided: FxHashMap::default(),
+        };
+        for (&triangle, divided) in &self.divided {
+            let spot = divided.with_filaments(|_, old| old.and_then(&new));
+            all.set(triangle as usize, spot);
+        }
+        all
+    }
+
+    /// True if every spot has this filament.
+    pub(crate) fn is_all(&self, filament: FilamentNumber) -> bool {
+        self.divided.is_empty() && self.whole.iter().all(|&own| own == Some(filament))
+    }
+
+    /// Finds the piece of a triangle at a spot, and the filament on it. The
+    /// spot is given as in [`crate::color::Target`]. Pieces are counted in the
+    /// order of [`Paint::pieces`].
+    pub(crate) fn piece_at(
+        &self,
+        triangle: usize,
+        [x, y]: [f32; 2],
+    ) -> (usize, Option<FilamentNumber>) {
+        let corners = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let mut best = (f32::MIN, 0, None);
+        let mut count = 0;
+        self.pieces(triangle, corners, |[a, b, c], filament| {
+            let side = |a: [f32; 3], b: [f32; 3]| {
+                let (along, up) = (b[0] - a[0], b[1] - a[1]);
+                (along * (y - a[1]) - up * (x - a[0])) / along.hypot(up)
+            };
+            // How far the spot is inside, or outside if this is negative. A
+            // spot on the line between two pieces can seem to be in neither.
+            let depth = side(a, b).min(side(b, c)).min(side(c, a));
+            if depth > best.0 {
+                best = (depth, count, filament);
+            }
+            count += 1;
+        });
+        (best.1, best.2)
+    }
+
+    /// Finds the connected areas in a divided triangle that have a wanted
+    /// filament.
+    pub(crate) fn outline(
+        &self,
+        triangle: usize,
+        is_wanted: impl Fn(Option<FilamentNumber>) -> bool,
+    ) -> Outline {
+        self.divided[&(triangle as u32)].outline(is_wanted)
+    }
+
+    /// The same paint, with a filament on the triangles that are marked, and
+    /// on the areas that were reached in divided ones.
+    pub(crate) fn filled(
+        &self,
+        whole: &[bool],
+        divided: &FxHashMap<u32, Outline>,
+        filament: FilamentNumber,
+    ) -> Self {
+        let mut new = self.clone();
+        for (spot, &is_marked) in new.whole.iter_mut().zip(whole) {
+            if is_marked {
+                *spot = Some(filament);
+            }
+        }
+        for (&triangle, outline) in divided {
+            let spot = self.divided[&triangle].with_filaments(|piece, old| {
+                let area = outline.area_of(piece);
+                let is_reached = area.is_some_and(|area| outline.reached[area as usize]);
+                if is_reached { Some(filament) } else { old }
+            });
+            new.set(triangle as usize, spot);
+        }
+        new
+    }
+
     /// The highest filament number in use.
     pub(crate) fn highest(&self) -> Option<FilamentNumber> {
         let divided = self.divided.values().flat_map(|divided| &divided.0);
@@ -326,6 +415,205 @@ impl Divided {
 }
 
 impl Divided {
+    /// The same pieces with other filaments. `new` gets the number of each
+    /// piece and what it has now. If all get the same one, the triangle is
+    /// whole again.
+    fn with_filaments(
+        &self,
+        new: impl Fn(usize, Option<FilamentNumber>) -> Option<FilamentNumber>,
+    ) -> Spot {
+        let mut steps = self.0.clone();
+        let covered = steps.iter_mut().filter_map(|step| match step {
+            Step::Covered(filament) => Some(filament),
+            Step::Split { .. } => None,
+        });
+        let mut first = None;
+        let mut is_same = true;
+        for (piece, filament) in covered.enumerate() {
+            *filament = new(piece, *filament);
+            is_same &= *first.get_or_insert(*filament) == *filament;
+        }
+        match first {
+            Some(filament) if is_same => Spot::Whole(filament),
+            _ => Spot::Divided(Self(steps)),
+        }
+    }
+
+    fn outline(&self, is_wanted: impl Fn(Option<FilamentNumber>) -> bool) -> Outline {
+        let is_covered = |step: &&Step| matches!(step, Step::Covered(_));
+        let count = self.0.iter().filter(is_covered).count();
+        // Joined pieces point to each other, and in the end to the same one.
+        let mut joined: Vec<u32> = (0..count as u32).collect();
+        let mut wanted = vec![false; count];
+        // Going backward, all pieces of a triangle are known before the
+        // triangle itself. The first piece is then the deepest in the pile.
+        let mut known: Vec<[Side; 3]> = Vec::new();
+        let mut piece = count;
+        for step in self.0.iter().rev() {
+            let (sides, first) = match *step {
+                Step::Covered(filament) => {
+                    piece -= 1;
+                    wanted[piece] = is_wanted(filament);
+                    known.push(std::array::from_fn(|_| vec![(1.0, piece as u32)]));
+                    continue;
+                }
+                Step::Split { sides, first } => (sides, usize::from(first)),
+            };
+            let pieces = known.split_off(known.len() - usize::from(sides) - 1);
+            let mut join = |one: &Side, other: &Side| join(one, other, &wanted, &mut joined);
+            // The corners are named as in `docs/file-formats.md`, so the
+            // sides are AB, BC and CA.
+            let mut whole = match <[_; 2]>::try_from(pieces) {
+                Ok([[ab, bc_1, in_1], [bc_2, ca, in_2]]) => {
+                    join(&in_1, &in_2);
+                    [ab, halves(bc_1, bc_2), ca]
+                }
+                Err(pieces) => match <[_; 3]>::try_from(pieces) {
+                    Ok([[ab_1, in_1, ca_2], [ab_2, in_3, in_2], [bc, ca_1, in_4]]) => {
+                        join(&in_1, &in_2);
+                        join(&in_3, &in_4);
+                        [halves(ab_1, ab_2), bc, halves(ca_1, ca_2)]
+                    }
+                    Err(pieces) => {
+                        let Ok(
+                            [
+                                [ab_1, in_a, ca_2],
+                                [ab_2, bc_1, in_b],
+                                [bc_2, ca_1, in_c],
+                                [to_b, to_c, to_a],
+                            ],
+                        ) = <[_; 4]>::try_from(pieces)
+                        else {
+                            unreachable!("a triangle is split into two, three or four");
+                        };
+                        join(&in_a, &to_a);
+                        join(&in_b, &to_b);
+                        join(&in_c, &to_c);
+                        [halves(ab_1, ab_2), halves(bc_1, bc_2), halves(ca_1, ca_2)]
+                    }
+                },
+            };
+            whole.rotate_right(first);
+            known.push(whole);
+        }
+
+        let mut number_of = vec![None; count];
+        let mut areas = 0;
+        let areas_of = (0..count as u32).map(|piece| {
+            let area = &mut number_of[root(&mut joined, piece) as usize];
+            wanted[piece as usize].then(|| {
+                *area.get_or_insert_with(|| {
+                    areas += 1;
+                    areas - 1
+                })
+            })
+        });
+        Outline {
+            areas: areas_of.collect(),
+            reached: vec![false; areas as usize],
+            sides: known.pop().unwrap_or_default(),
+        }
+    }
+}
+
+/// The pieces along one side of a triangle, from its first corner to its
+/// second. Each comes with how far along the side it ends, from 0 to 1.
+type Side = Vec<(f64, u32)>;
+
+/// Puts the sides of two pieces together that are half of a side each.
+fn halves(mut first: Side, second: Side) -> Side {
+    for (end, _) in &mut first {
+        *end /= 2.0;
+    }
+    first.extend(
+        second
+            .into_iter()
+            .map(|(end, piece)| (0.5 + end / 2.0, piece)),
+    );
+    first
+}
+
+/// Joins the wanted pieces that touch along a line inside a triangle. The two
+/// sides of that line go opposite ways.
+fn join(one: &Side, other: &Side, wanted: &[bool], joined: &mut [u32]) {
+    let mut others = other.iter().rev().peekable();
+    let mut start = 0.0;
+    for &(end, piece) in one {
+        while let Some(&&(_, beside)) = others.peek() {
+            if start < end && wanted[piece as usize] && wanted[beside as usize] {
+                let (a, b) = (root(joined, piece), root(joined, beside));
+                joined[a as usize] = b;
+            }
+            // Where the piece beside this one ends is where the next starts.
+            let mut after = others.clone();
+            after.next();
+            let beside_end = after.peek().map_or(1.0, |&&(end, _)| 1.0 - end);
+            if beside_end > end {
+                break;
+            }
+            others.next();
+            if beside_end == end {
+                break;
+            }
+        }
+        start = end;
+    }
+}
+
+fn root(joined: &mut [u32], mut piece: u32) -> u32 {
+    while joined[piece as usize] != piece {
+        // Shortens the way for the next time.
+        joined[piece as usize] = joined[joined[piece as usize] as usize];
+        piece = joined[piece as usize];
+    }
+    piece
+}
+
+/// The connected areas of a divided triangle that have a wanted filament.
+pub(crate) struct Outline {
+    /// The number of the area that each piece is in.
+    areas: Vec<Option<u32>>,
+    reached: Vec<bool>,
+    /// In the order AB, BC, CA for a triangle with the corners A, B and C.
+    sides: [Side; 3],
+}
+
+impl Outline {
+    pub fn area_of(&self, piece: usize) -> Option<u32> {
+        self.areas[piece]
+    }
+
+    /// Marks an area. Returns false if it was marked before.
+    pub fn reach(&mut self, area: u32) -> bool {
+        !std::mem::replace(&mut self.reached[area as usize], true)
+    }
+
+    /// The stretches of a side that an area touches.
+    pub fn stretches(&self, area: u32, side: usize) -> Vec<[f64; 2]> {
+        let mut start = 0.0;
+        let mut stretches = Vec::new();
+        for &(end, piece) in &self.sides[side] {
+            if self.area_of(piece as usize) == Some(area) {
+                stretches.push([start, end]);
+            }
+            start = end;
+        }
+        stretches
+    }
+
+    /// The areas that touch a stretch of a side.
+    pub fn touching(&self, side: usize, from: f64, to: f64) -> impl Iterator<Item = u32> {
+        let side = &self.sides[side];
+        let first = side.partition_point(|&(end, _)| end <= from);
+        let mut start = from;
+        side[first..]
+            .iter()
+            .take_while(move |(end, _)| std::mem::replace(&mut start, *end) < to)
+            .filter_map(|&(_, piece)| self.area_of(piece as usize))
+    }
+}
+
+impl Divided {
     /// See [`Spot::turned_around`].
     fn turned_around(&self) -> Self {
         // How many steps each triangle takes, with everything inside it
@@ -416,11 +704,12 @@ fn middle(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// Makes paint with random pieces, and the text for it.
-    fn random_paint(random: &mut u32) -> Spot {
+    /// Paint with random pieces that have this many different filaments, and
+    /// having none is one of them.
+    pub fn random_paint(random: &mut u32, filaments: u32) -> Spot {
         let mut next = |limit: u32| {
             *random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (*random >> 16) % limit
@@ -435,7 +724,7 @@ mod tests {
                 steps.push(Step::Split { sides, first });
                 waiting += u32::from(sides) + 1;
             } else {
-                steps.push(Step::Covered(FilamentNumber::new(next(40) as u16)));
+                steps.push(Step::Covered(FilamentNumber::new(next(filaments) as u16)));
             }
         }
         match steps[..] {
@@ -448,7 +737,7 @@ mod tests {
     fn paint_is_the_same_after_writing_and_reading_it() {
         let mut random = 1;
         for _ in 0..500 {
-            let paint = random_paint(&mut random);
+            let paint = random_paint(&mut random, 40);
             let text = paint.to_slicer().unwrap_or("0".to_owned());
             assert_eq!(Spot::from_slicer(&text), Some(paint));
         }
@@ -475,7 +764,7 @@ mod tests {
         };
         let mut random = 7;
         for _ in 0..500 {
-            let paint = random_paint(&mut random);
+            let paint = random_paint(&mut random, 40);
             let mut turned = pieces(&paint.turned_around(), [a, c, b]);
             for piece in &mut turned {
                 piece.2 = !piece.2;

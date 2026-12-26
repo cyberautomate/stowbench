@@ -1,6 +1,6 @@
 # Architecture
 
-This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens, checks, resizes, repairs, rebuilds, simplifies and saves STL, OBJ and 3MF files, with undo and redo, and the app shows them. It reads, shows and saves paint, but can't change it yet.
+This page is for people who want to understand or change the code. It describes the whole planned structure. So far the engine opens, checks, resizes, repairs, rebuilds, simplifies, fills with color and saves STL, OBJ and 3MF files, with undo and redo, and the app shows them. It reads, shows and saves paint, but can't change it yet.
 
 ## The two halves
 
@@ -44,7 +44,7 @@ All lengths are in millimetres. Files in other units are converted when opened.
 4. If it succeeds, the changed parts replace the old ones and the old ones go into the undo history.
 5. If it fails or is cancelled, the open model is exactly as it was.
 
-The commands are in `crates/engine/src/edit.rs`. Resizing only changes where each part is placed and how it is stretched, not its mesh. It takes no noticeable time, so the app runs it without the background steps. Repairing works on the meshes and takes all the steps. It uses the same surface that the mesh check makes (`check.rs`), changes it in rounds (`repair.rs`), and closes each hole on its own (`fill.rs`). Rebuilding makes a new mesh from a grid of cubes (`rebuild.rs`), with a sorted tree of triangles to find what is nearest (`tree.rs`). Simplifying (`simplify.rs`) gives a model that is only shown at first. The app keeps it beside the open one until the person applies it. Work that can be shared goes to all processor cores (`parallel.rs`). Progress uses the same `Progress` value as opening and saving (`progress.rs`).
+The commands are in `crates/engine/src/edit.rs`. Resizing only changes where each part is placed and how it is stretched, not its mesh. It takes no noticeable time, so the app runs it without the background steps. Repairing works on the meshes and takes all the steps. It uses the same surface that the mesh check makes (`check.rs`), changes it in rounds (`repair.rs`), and closes each hole on its own (`fill.rs`). Rebuilding makes a new mesh from a grid of cubes (`rebuild.rs`), with a sorted tree of triangles to find what is nearest (`tree.rs`). Simplifying (`simplify.rs`) gives a model that is only shown at first. The app keeps it beside the open one until the person applies it. Changes to the palette and fills are in `color.rs`, and `paint.rs` knows which pieces of a divided triangle touch each other. Work that can be shared goes to all processor cores (`parallel.rs`). Progress uses the same `Progress` value as opening and saving (`progress.rs`).
 
 The history is a list of models. Undo and redo move along it. The app remembers which of them was last in a file, so it knows when closing would lose changes (`crates/app/src/leave.rs`). The app also keeps the meshes it has already prepared and sent to the graphics card, and only prepares the ones that changed.
 

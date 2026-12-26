@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use stowbench_engine::{Command, ProblemKind};
+use stowbench_engine::{Command, PaletteChange, ProblemKind};
 
 pub const APP_NAME: &str = "StowBench";
 
@@ -14,6 +14,7 @@ pub const TOOL_RESIZE: &str = "Resize";
 pub const TOOL_REPAIR: &str = "Repair";
 pub const TOOL_REBUILD: &str = "Rebuild";
 pub const TOOL_SIMPLIFY: &str = "Simplify";
+pub const TOOL_PAINT: &str = "Paint";
 
 pub const UNDO: &str = "Undo";
 pub const UNDO_HINT: &str = "Ctrl+Z";
@@ -79,6 +80,19 @@ pub const SIMPLIFY_NOTHING: &str = "Nothing can be left out with this setting.";
 pub const SIMPLIFY_APPLY: &str = "Apply";
 pub const SIMPLIFY_DISCARD: &str = "Discard";
 pub const ERROR_SHARE: &str = "Type less than 100.";
+
+pub const PAINT_START_ABOUT: &str = "This model has no colors yet. Start with two filaments: one for the whole model, and one to paint with. You can change them and add more.";
+pub const PAINT_START: &str = "Add filaments";
+pub const PAINT_ABOUT: &str = "Choose a filament, and then click the model.";
+pub const PAINT_AREA: &str = "A click colors";
+pub const PAINT_CONNECTED: &str = "The connected area";
+pub const PAINT_CONNECTED_HINT: &str = "Everything around the spot that has the same color now";
+pub const PAINT_PART: &str = "The whole part";
+pub const PAINT_ADD: &str = "Add";
+pub const PAINT_REMOVE: &str = "Remove";
+pub const PAINT_COLOR: &str = "Color";
+pub const PAINT_NAME: &str = "Name";
+pub const PAINT_NAME_HINT: &str = "Optional";
 
 pub const ERROR_CHANGE: &str = "Could not change the model";
 pub const ERROR_CHANGE_UNEXPECTED: &str =
@@ -348,6 +362,10 @@ pub fn change(command: &Command) -> &'static str {
         Command::Repair { .. } => "repair",
         Command::Rebuild { .. } => "rebuild",
         Command::Simplify(_) => "simplify",
+        Command::Fill { .. } => "fill",
+        Command::Palette(PaletteChange::Add(_)) => "add filament",
+        Command::Palette(PaletteChange::Change { .. }) => "change filament",
+        Command::Palette(PaletteChange::Remove { .. }) => "remove filament",
     }
 }
 
@@ -358,6 +376,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Repair { .. } => "Repairing…",
         Command::Rebuild { .. } => "Rebuilding…",
         Command::Simplify(_) => "Simplifying…",
+        Command::Fill { .. } | Command::Palette(_) => "Painting…",
     }
 }
 
@@ -386,10 +405,15 @@ pub fn short_number(value: f64) -> String {
     text.to_owned()
 }
 
+/// Asks what to use instead of a filament that will be removed.
+pub fn replace_filament(number: usize) -> String {
+    format!("Filament {number} is used on the model. Choose the one that takes its place:")
+}
+
 pub fn filament(number: usize, name: Option<&str>) -> String {
     match name {
         Some(name) => format!("{number}  {name}"),
-        None => format!("{number}"),
+        None => format!("Filament {number}"),
     }
 }
 

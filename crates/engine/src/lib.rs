@@ -5,6 +5,7 @@
 //! the words used here.
 
 mod check;
+mod color;
 mod edit;
 mod fill;
 mod model;
@@ -23,6 +24,7 @@ mod threemf;
 mod tree;
 
 pub use check::{CheckError, MeshCheck, MeshProblem, Place, ProblemKind};
+pub use color::{FillArea, PaletteChange, Target};
 pub use edit::{Amount, Command, EditError, History, Piece, estimate_rebuild, simplify_model};
 pub use model::{Bounds, Mesh, Model, Part, Placement, Printer, Slicer};
 pub use open::{FileType, Note, OPENS, OpenError, Opened, open_file, open_file_with};

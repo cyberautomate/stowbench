@@ -441,16 +441,18 @@ fn filaments(colors: &[String], names: &[String]) -> Result<Vec<Filament>, Damag
         return Err(Damaged);
     }
     let filaments = colors.iter().enumerate().map(|(index, color)| Filament {
-        // The name of a preset can end in the printer it is for.
-        name: names
-            .get(index)
-            .and_then(|name| name.split('@').next())
-            .map(|name| name.trim().to_owned())
-            .filter(|name| !name.is_empty()),
+        name: names.get(index).and_then(|name| name_of_profile(name)),
         profile: None,
         color: read_color(color).unwrap_or(UNKNOWN_COLOR),
     });
     Ok(filaments.collect())
+}
+
+/// The short name of a filament. The full name can end in the printer it is
+/// for.
+pub fn name_of_profile(profile: &str) -> Option<String> {
+    let name = profile.split('@').next()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// Shown for a filament whose color is not known.
