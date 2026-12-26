@@ -11,6 +11,7 @@ pub const APP_NAME: &str = "StowBench";
 pub const TOOLS: &str = "Tools";
 pub const TOOL_VIEW: &str = "View";
 pub const TOOL_RESIZE: &str = "Resize";
+pub const TOOL_REPAIR: &str = "Repair";
 
 pub const UNDO: &str = "Undo";
 pub const UNDO_HINT: &str = "Ctrl+Z";
@@ -37,6 +38,23 @@ pub const CHECK_MINOR: &str = "These are rarely a problem:";
 pub const CHECK_SERIOUS: &str = "May not print correctly";
 pub const PREVIOUS: &str = "Previous";
 pub const NEXT: &str = "Next";
+
+pub const REPAIR_ABOUT: &str = "Closes holes, turns flipped faces the right way, and removes empty and extra faces. Colors stay as they are.";
+pub const REPAIR_NOTHING: &str = "There is nothing to repair.";
+pub const REPAIR_NO_CHECK: &str = "The mesh check has to finish first.";
+pub const REPAIR_PIECES: &str = "Loose pieces";
+pub const REPAIR_PIECES_ABOUT: &str =
+    "These stay, unless you choose them here. Click a size to see the piece.";
+pub const REPAIR_PIECES_TINY: &str = "Choose tiny ones";
+pub const REPAIR_PIECES_TINY_HINT: &str = "Less than 1 mm in every direction";
+pub const REPAIR_PIECES_NONE: &str = "Choose none";
+pub const REPAIR_APPLY: &str = "Repair";
+pub const REPAIR_RUNNING: &str = "Repairing…";
+pub const REPAIR_DONE: &str = "What changed:";
+pub const REPAIR_NO_CHANGE: &str = "Nothing could be repaired.";
+pub const ERROR_CHANGE: &str = "Could not change the model";
+pub const ERROR_CHANGE_UNEXPECTED: &str =
+    "Something went wrong inside StowBench. The model has not been changed.";
 
 pub const IN_PROPORTION: &str = "Keep proportions";
 pub const IN_PROPORTION_HINT: &str = "Clear this to change each direction by itself.";
@@ -225,6 +243,30 @@ pub fn problem(kind: ProblemKind, number: usize) -> String {
     format!("{} {}", count(number), if number == 1 { one } else { more })
 }
 
+/// What a repair did about one kind of problem.
+pub fn fixed(kind: ProblemKind, number: usize) -> String {
+    let action = match kind {
+        ProblemKind::Hole => "closed",
+        ProblemKind::FlippedFace => "turned",
+        ProblemKind::SharedEdge => "cleared up",
+        ProblemKind::EmptyFace | ProblemKind::LoosePiece => "removed",
+    };
+    format!("{} {action}", problem(kind, number))
+}
+
+/// Said if a repair could not fix everything.
+pub fn left(number: usize) -> String {
+    let (problems, them) = if number == 1 {
+        ("problem is", "it")
+    } else {
+        ("problems are", "them")
+    };
+    format!(
+        "{} {problems} left that can't be repaired automatically. Click {them} in the mesh check to see where.",
+        count(number)
+    )
+}
+
 /// What a problem means for printing.
 pub fn problem_meaning(kind: ProblemKind) -> &'static str {
     match kind {
@@ -271,9 +313,10 @@ pub fn crash_report(path: &std::path::Path) -> String {
 }
 
 /// The name of a change, after "Undo" or "Redo".
-pub fn change(command: Command) -> &'static str {
+pub fn change(command: &Command) -> &'static str {
     match command {
         Command::Resize(_) => "resize",
+        Command::Repair { .. } => "repair",
     }
 }
 

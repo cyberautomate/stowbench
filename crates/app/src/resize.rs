@@ -87,7 +87,7 @@ impl ResizeTool {
         ui: &mut egui::Ui,
         size: [f32; 3],
         unit: Unit,
-        check: impl Fn(Command) -> Result<(), EditError>,
+        check: impl Fn(&Command) -> Result<(), EditError>,
     ) -> Option<Command> {
         let size = size.map(f64::from);
         ui.heading(text::TOOL_RESIZE);
@@ -129,7 +129,7 @@ impl ResizeTool {
         let problem = self.typing.as_ref().and_then(|typing| typing.problem);
         let problem = problem
             .map(str::to_owned)
-            .or_else(|| check(command).err().map(|error| error.to_string()));
+            .or_else(|| check(&command).err().map(|error| error.to_string()));
         let is_changed = self.factors != [1.0; 3];
         ui.add_space(4.0);
         if let Some(problem) = &problem {

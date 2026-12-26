@@ -253,6 +253,29 @@ impl Mesh {
         }
     }
 
+    /// The same points with other triangles, which must refer to them.
+    pub(crate) fn with_triangles(&self, triangles: Vec<[u32; 3]>) -> Self {
+        Self::new(self.points.clone(), triangles)
+    }
+
+    /// The same mesh without points that no triangle refers to.
+    pub(crate) fn without_loose_points(self) -> Self {
+        let mut new = vec![u32::MAX; self.points.len()];
+        for &corner in self.triangles.as_flattened() {
+            new[corner as usize] = 0;
+        }
+        let mut points = Vec::with_capacity(self.points.len());
+        for (point, new) in self.points.iter().zip(&mut new) {
+            if *new == 0 {
+                *new = points.len() as u32;
+                points.push(*point);
+            }
+        }
+        let triangles = self.triangles.iter();
+        let triangles = triangles.map(|corners| corners.map(|corner| new[corner as usize]));
+        Self::new(points, triangles.collect())
+    }
+
     /// Every triangle must refer to points in the list.
     pub(crate) fn new(points: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Self {
         Self { points, triangles }

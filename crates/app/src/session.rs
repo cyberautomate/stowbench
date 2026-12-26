@@ -39,9 +39,45 @@ pub struct OpenModel {
     checked: Vec<Checked>,
     check: CheckState,
     checking: Option<Checking>,
+    changing: Option<Changing>,
+    report: Option<Report>,
 }
 
 type Checked = (Arc<Mesh>, Arc<MeshCheck>);
+
+/// A change that is made in the background. It stops when this is dropped.
+struct Changing {
+    command: Command,
+    progress: Progress,
+    result: Receiver<Result<(Model, ViewModel), EditError>>,
+    /// The problems from before the change.
+    before: Vec<(ProblemKind, usize)>,
+}
+
+impl Drop for Changing {
+    fn drop(&mut self) {
+        self.progress.cancel();
+    }
+}
+
+/// What a repair is compared with, to say what it did.
+struct Report {
+    /// The model that came out of the repair.
+    model: Arc<Model>,
+    before: Vec<(ProblemKind, usize)>,
+    removed: usize,
+}
+
+/// What a repair did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Repaired {
+    /// How many problems of each kind are gone.
+    pub fixed: Vec<(ProblemKind, usize)>,
+    /// How many loose pieces were removed.
+    pub removed: usize,
+    /// How many serious problems are left.
+    pub left: usize,
+}
 
 /// A check that runs in the background. It stops when this is dropped.
 struct Checking {
@@ -214,6 +250,110 @@ impl OpenModel {
             }
         }
         self.check = CheckState::Done(Arc::new(findings));
+    }
+
+    /// Makes a change in the background. `on_done` is called from another
+    /// thread when there is something to collect.
+    pub fn start_change(&mut self, command: Command, on_done: impl FnOnce() + Send + 'static) {
+        let progress = Progress::default();
+        let (sender, result) = channel();
+        let before = match &self.check {
+            CheckState::Done(findings) => findings.iter().map(|f| (f.kind, f.count)).collect(),
+            _ => Vec::new(),
+        };
+        self.changing = Some(Changing {
+            command: command.clone(),
+            progress: progress.clone(),
+            result,
+            before,
+        });
+        let model = Arc::clone(self.model());
+        let (old_view, bounds) = (Arc::clone(&self.view), self.bounds);
+        thread::spawn(move || {
+            let _done = OnDrop(Some(on_done));
+            let sender = sender;
+            let changed = command.run_with(&model, &progress.part(0.0, 0.9));
+            // The receiver is gone if the change is no longer wanted.
+            let _ = sender.send(changed.map(|changed| {
+                let bounds = changed.bounds().unwrap_or(bounds);
+                let view = ViewModel::new(&changed, bounds, Some(&old_view));
+                (changed, view)
+            }));
+        });
+    }
+
+    /// The change that is being made, and how far it is.
+    pub fn changing(&self) -> Option<&Progress> {
+        self.changing.as_ref().map(|changing| &changing.progress)
+    }
+
+    pub fn cancel_change(&mut self) {
+        self.changing = None;
+    }
+
+    /// Collects a finished change. Returns what went wrong if it failed, and
+    /// `None` if there is nothing new.
+    pub fn update_change(&mut self) -> Option<Result<(), String>> {
+        let result = match self.changing.as_ref()?.result.try_recv() {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err(text::ERROR_CHANGE_UNEXPECTED.to_owned()),
+        };
+        let mut changing = self.changing.take()?;
+        Some(result.map(|(model, view)| {
+            let now = self.model().parts.iter().map(|part| &part.mesh);
+            let is_same = now
+                .zip(model.parts.iter().map(|part| &part.mesh))
+                .all(|(old, new)| Arc::ptr_eq(old, new));
+            // A repair that found nothing it could do is not a step to undo.
+            if !is_same || !matches!(changing.command, Command::Repair { .. }) {
+                self.history.put(changing.command.clone(), model);
+            }
+            let model = self.history.model();
+            if let Some(bounds) = model.bounds() {
+                self.bounds = bounds;
+            }
+            self.view = Arc::new(view);
+            self.report = match &changing.command {
+                Command::Repair { remove } => Some(Report {
+                    model: Arc::clone(model),
+                    before: std::mem::take(&mut changing.before),
+                    removed: remove.len(),
+                }),
+                Command::Resize(_) => None,
+            };
+        }))
+    }
+
+    /// What the last repair did, if the model is still as it left it and the
+    /// new check is done.
+    pub fn repaired(&self) -> Option<Repaired> {
+        let report = self.report.as_ref()?;
+        let CheckState::Done(findings) = &self.check else {
+            return None;
+        };
+        if !Arc::ptr_eq(&report.model, self.model()) {
+            return None;
+        }
+        let now = |kind| {
+            let found = findings.iter().find(|found| found.kind == kind);
+            found.map_or(0, |found| found.count)
+        };
+        Some(Repaired {
+            fixed: report
+                .before
+                .iter()
+                .filter(|(kind, _)| *kind != ProblemKind::LoosePiece)
+                .map(|&(kind, before)| (kind, before.saturating_sub(now(kind))))
+                .filter(|&(_, fixed)| fixed > 0)
+                .collect(),
+            removed: report.removed,
+            left: findings
+                .iter()
+                .filter(|found| found.kind.is_serious())
+                .map(|found| found.count)
+                .sum(),
+        })
     }
 
     /// Returns false if there is nothing to undo.
@@ -458,6 +598,13 @@ impl Session {
         self.problem.as_ref()
     }
 
+    pub fn show_problem(&mut self, title: &str, explanation: String) {
+        self.problem = Some(Problem {
+            title: title.to_owned(),
+            explanation,
+        });
+    }
+
     pub fn dismiss_problem(&mut self) {
         self.problem = None;
     }
@@ -514,6 +661,8 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
         checked: Vec::new(),
         check: CheckState::Running(Progress::default()),
         checking: None,
+        changing: None,
+        report: None,
     })
 }
 
@@ -609,6 +758,75 @@ mod tests {
         assert!(!model.undo());
     }
 
+    fn check_and_wait(model: &mut OpenModel) {
+        let (sender, done) = channel();
+        model.start_check(move || sender.send(()).unwrap());
+        // Nothing runs if every mesh was checked before.
+        if matches!(model.check_state(), CheckState::Running(_)) {
+            done.recv().unwrap();
+            model.update_check();
+        }
+    }
+
+    fn repair_and_wait(model: &mut OpenModel) {
+        check_and_wait(model);
+        let (sender, done) = channel();
+        let repair = Command::Repair { remove: Vec::new() };
+        model.start_change(repair, move || sender.send(()).unwrap());
+        assert!(model.changing().is_some());
+        done.recv().unwrap();
+        assert_eq!(model.update_change(), Some(Ok(())));
+        assert!(model.changing().is_none());
+        check_and_wait(model);
+    }
+
+    #[test]
+    fn a_repair_says_what_it_did_until_it_is_undone() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/problems.stl");
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, path.into()));
+        let model = session.model_mut().unwrap();
+        let before = Arc::clone(model.model());
+        repair_and_wait(model);
+        let expected = Repaired {
+            fixed: vec![
+                (ProblemKind::Hole, 2),
+                (ProblemKind::FlippedFace, 4),
+                (ProblemKind::EmptyFace, 1),
+            ],
+            removed: 0,
+            left: 1,
+        };
+        assert_eq!(model.repaired(), Some(expected));
+        assert!(model.is_changed());
+
+        // Doing it again changes nothing, so there is no second step.
+        let after = Arc::clone(model.model());
+        repair_and_wait(model);
+        assert!(Arc::ptr_eq(model.model(), &after));
+        assert_eq!(model.repaired().unwrap().fixed, []);
+
+        // All of it is one step.
+        model.undo();
+        assert!(Arc::ptr_eq(model.model(), &before));
+        assert_eq!(model.repaired(), None);
+        assert_eq!(model.history.can_undo(), None);
+    }
+
+    #[test]
+    fn a_cancelled_change_leaves_the_model_alone() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("calm.stl", TRIANGLE)));
+        let model = session.model_mut().unwrap();
+        let (sender, done) = channel();
+        let repair = Command::Repair { remove: Vec::new() };
+        model.start_change(repair, move || sender.send(()).unwrap());
+        model.cancel_change();
+        done.recv().unwrap();
+        assert_eq!(model.update_change(), None);
+        assert!(!model.is_changed());
+    }
+
     #[test]
     fn knows_what_is_not_saved() {
         let mut session = Session::default();
@@ -616,7 +834,7 @@ mod tests {
         let is_changed = |session: &Session| session.model().unwrap().is_changed();
         let twice = Command::Resize([2.0; 3]);
         assert!(!is_changed(&session));
-        session.model_mut().unwrap().apply(twice).unwrap();
+        session.model_mut().unwrap().apply(twice.clone()).unwrap();
         assert!(is_changed(&session));
         session.model_mut().unwrap().undo();
         assert!(!is_changed(&session));
@@ -640,7 +858,7 @@ mod tests {
         session.save(target.clone(), Format::Stl, true, move || {
             sender.send(()).unwrap();
         });
-        session.model_mut().unwrap().apply(twice).unwrap();
+        session.model_mut().unwrap().apply(twice.clone()).unwrap();
         done.recv().unwrap();
         session.update();
         assert!(is_changed(&session));

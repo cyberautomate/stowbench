@@ -24,8 +24,8 @@ StowBench puts those jobs in one app. You open a file once, use the tools you ne
 
 | Step | You will be able to | Status |
 |---|---|---|
-| [1. Open, check, resize and save](https://github.com/cyberautomate/stowbench/milestone/1) | Open the three file types, see colors, find problems, change the size and save a copy | Planned |
-| [2. Repair and paint](https://github.com/cyberautomate/stowbench/milestone/2) | Fix problems, make heavy models lighter and paint in several colors | Planned |
+| [1. Open, check, resize and save](https://github.com/cyberautomate/stowbench/milestone/1) | Open the three file types, see colors, find problems, change the size and save a copy | Done |
+| [2. Repair and paint](https://github.com/cyberautomate/stowbench/milestone/2) | Fix problems, make heavy models lighter and paint in several colors | In progress |
 | [3. Split and connect](https://github.com/cyberautomate/stowbench/milestone/3) | Cut models by plane, by color or to fit your printer, and join the parts with pegs | Planned. Ends with the first public release |
 | [Later](https://github.com/cyberautomate/stowbench/issues/33) | Assemble parts, arrange print plates, and add text and shapes | Not yet specified |
 
@@ -38,6 +38,6 @@ StowBench puts those jobs in one app. You open a file once, use the tools you ne
 
 ## How you will get it
 
-StowBench will be on GitHub as an installer and as a zip that runs without installing. The source code becomes public when step 1 works.
+StowBench will be on GitHub as an installer and as a zip that runs without installing. The source code is not public yet.
 
 The first release will not be signed, so Windows will show a warning when you run it. Free signing for open source projects requires a release to exist first. Each download will have a checksum, which lets you confirm that the file is the one we published. *([More about this choice](https://github.com/cyberautomate/stowbench/issues/10))*

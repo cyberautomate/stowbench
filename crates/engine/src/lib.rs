@@ -6,18 +6,20 @@
 
 mod check;
 mod edit;
+mod fill;
 mod model;
 mod obj;
 mod open;
 mod paint;
 mod progress;
+mod repair;
 mod ring;
 mod save;
 mod stl;
 mod threemf;
 
 pub use check::{CheckError, MeshCheck, MeshProblem, Place, ProblemKind};
-pub use edit::{Command, EditError, History};
+pub use edit::{Command, EditError, History, Piece};
 pub use model::{Bounds, Mesh, Model, Part, Placement, Printer, Slicer};
 pub use open::{FileType, Note, OPENS, OpenError, Opened, open_file, open_file_with};
 pub use paint::{Filament, FilamentNumber, Paint};

@@ -98,7 +98,7 @@ fn undo_and_redo_go_back_and_forth() {
     assert!(!history.undo() && !history.redo());
 
     let (double, half) = (Command::Resize([2.0; 3]), Command::Resize([0.5; 3]));
-    history.apply(double).unwrap();
+    history.apply(double.clone()).unwrap();
     let doubled = Arc::clone(history.model());
     history.apply(Command::Resize([1.0, 1.0, 5.0])).unwrap();
     assert!(history.undo());
@@ -107,7 +107,7 @@ fn undo_and_redo_go_back_and_forth() {
     assert_eq!(**history.model(), original);
     assert_eq!(
         (history.can_undo(), history.can_redo()),
-        (None, Some(double))
+        (None, Some(&double))
     );
 
     assert!(history.redo());

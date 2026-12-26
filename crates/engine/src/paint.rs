@@ -122,6 +122,28 @@ impl Paint {
         }
     }
 
+    /// The paint on the triangles that are marked as true.
+    pub(crate) fn kept(&self, keep: &[bool]) -> Self {
+        let mut next = 0;
+        let mut kept = Self::default();
+        for (index, &is_kept) in keep.iter().enumerate() {
+            if !is_kept {
+                continue;
+            }
+            kept.whole.push(self.whole[index]);
+            if let Some(divided) = self.divided.get(&(index as u32)) {
+                kept.divided.insert(next, divided.clone());
+            }
+            next += 1;
+        }
+        kept
+    }
+
+    /// Adds the paint on one more triangle.
+    pub(crate) fn push(&mut self, filament: Option<FilamentNumber>) {
+        self.whole.push(filament);
+    }
+
     pub(crate) fn spot(&self, triangle: usize) -> Spot {
         match self.divided.get(&(triangle as u32)) {
             None => Spot::Whole(self.whole[triangle]),

@@ -157,6 +157,8 @@ fn main() {
             save_copy(&model, &file(path), format, true).unwrap()
         });
     }
+    let repair = Command::Repair { remove: Vec::new() };
+    results.measure("Repair", || drop(repair.run(&model).unwrap()));
     drop(model);
     results.measure("Open an STL", || drop(open(file("copy.stl"))));
     results.measure("Open a 3MF", || drop(open(file("copy.3mf"))));

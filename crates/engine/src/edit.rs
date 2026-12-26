@@ -1,9 +1,14 @@
 //! Changes to a model, and the history that can undo them.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::model::{Model, Placement};
+use crate::model::{Mesh, Model, Placement};
+use crate::paint::Paint;
+use crate::progress::{Cancelled, Progress, expect_memory};
+use crate::repair::repair;
 
 /// The largest and smallest size that a resize may give, in millimetres.
 /// Anything outside is almost certainly a slip of the finger.
@@ -11,11 +16,23 @@ const LARGEST: f64 = 1_000_000.0;
 const SMALLEST: f64 = 0.001;
 
 /// A change to a model.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// Multiplies the width, depth and height. The middle of the bottom stays
     /// where it is.
     Resize([f64; 3]),
+    /// Fixes the problems that the mesh check finds, where that is possible.
+    /// Loose pieces can be meant to be there, so only these are removed.
+    Repair { remove: Vec<Piece> },
+}
+
+/// Some triangles of a part.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    /// The position in [`Model::parts`].
+    pub part: usize,
+    /// Positions in the triangles of the part's mesh.
+    pub triangles: Vec<u32>,
 }
 
 /// Why a change could not be made.
@@ -28,6 +45,9 @@ pub enum EditError {
     NotAboveZero,
     TooLarge,
     TooSmall,
+    OutOfMemory,
+    /// The person asked to stop.
+    Cancelled,
 }
 
 impl fmt::Display for EditError {
@@ -40,6 +60,10 @@ impl fmt::Display for EditError {
             Self::TooSmall => {
                 "The model would be thinner than a thousandth of a millimetre. Choose a larger size."
             }
+            Self::OutOfMemory => {
+                "There is not enough free memory for this. Close some other programs and try again."
+            }
+            Self::Cancelled => "This was cancelled.",
         })
     }
 }
@@ -49,11 +73,60 @@ impl std::error::Error for EditError {}
 impl Command {
     /// Makes the changed model. Everything that stays the same is shared with
     /// the old one.
-    pub fn run(self, model: &Model) -> Result<Model, EditError> {
+    pub fn run(&self, model: &Model) -> Result<Model, EditError> {
+        self.run_with(model, &Progress::default())
+    }
+
+    /// Does the same as [`Command::run`], but says how far it is and can be
+    /// cancelled.
+    pub fn run_with(&self, model: &Model, progress: &Progress) -> Result<Model, EditError> {
         match self {
-            Self::Resize(factors) => resize(model, factors),
+            Self::Resize(factors) => resize(model, *factors),
+            Self::Repair { remove } => repair_parts(model, remove, progress),
         }
     }
+}
+
+type Repaired = (Arc<Mesh>, Option<Arc<Paint>>);
+
+/// More than a repair needs for each triangle of the largest mesh.
+const BYTES_FOR_EACH_TRIANGLE: usize = 250;
+
+fn repair_parts(model: &Model, remove: &[Piece], progress: &Progress) -> Result<Model, EditError> {
+    let sizes = model.parts.iter().map(|part| part.mesh.triangles().len());
+    let largest = sizes.clone().max().unwrap_or(0);
+    expect_memory(largest.saturating_mul(BYTES_FOR_EACH_TRIANGLE))
+        .map_err(|_| EditError::OutOfMemory)?;
+    let total: usize = sizes.sum();
+    let mut leave_out = vec![Vec::new(); model.parts.len()];
+    for piece in remove {
+        leave_out[piece.part].extend_from_slice(&piece.triangles);
+    }
+
+    let mut model = model.clone();
+    // Parts can share a mesh. Repair it once, and let them share the result.
+    let mut done: HashMap<_, Option<Repaired>> = HashMap::new();
+    let mut before = 0;
+    for (part, leave_out) in model.parts.iter_mut().zip(leave_out) {
+        let share = |triangles: usize| triangles as f32 / total.max(1) as f32;
+        let after = before + part.mesh.triangles().len();
+        let progress = progress.part(share(before), share(after));
+        before = after;
+        let paint = part.paint.as_ref().map(Arc::as_ptr);
+        let repaired = match done.entry((Arc::as_ptr(&part.mesh), paint, leave_out)) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => {
+                let result = repair(&part.mesh, part.paint.as_deref(), &new.key().2, &progress);
+                let result = result.map_err(|Cancelled| EditError::Cancelled)?;
+                new.insert(result.map(|(mesh, paint)| (Arc::new(mesh), paint.map(Arc::new))))
+            }
+        };
+        if let Some((mesh, paint)) = repaired {
+            part.mesh = Arc::clone(mesh);
+            part.paint.clone_from(paint);
+        }
+    }
+    Ok(model)
 }
 
 fn resize(model: &Model, factors: [f64; 3]) -> Result<Model, EditError> {
@@ -117,21 +190,26 @@ impl History {
 
     /// Changes the model. If that fails, everything stays as it was.
     pub fn apply(&mut self, command: Command) -> Result<(), EditError> {
-        let changed = Arc::new(command.run(&self.now)?);
-        let before = std::mem::replace(&mut self.now, changed);
-        self.done.push((command, before));
-        self.undone.clear();
+        let changed = command.run(&self.now)?;
+        self.put(command, changed);
         Ok(())
     }
 
+    /// Adds a change that was made already, to the model that is open now.
+    pub fn put(&mut self, command: Command, changed: Model) {
+        let before = std::mem::replace(&mut self.now, Arc::new(changed));
+        self.done.push((command, before));
+        self.undone.clear();
+    }
+
     /// The change that [`History::undo`] would undo.
-    pub fn can_undo(&self) -> Option<Command> {
-        self.done.last().map(|(command, _)| *command)
+    pub fn can_undo(&self) -> Option<&Command> {
+        self.done.last().map(|(command, _)| command)
     }
 
     /// The change that [`History::redo`] would make again.
-    pub fn can_redo(&self) -> Option<Command> {
-        self.undone.last().map(|(command, _)| *command)
+    pub fn can_redo(&self) -> Option<&Command> {
+        self.undone.last().map(|(command, _)| command)
     }
 
     /// Returns false if there is nothing to undo.

@@ -13,6 +13,7 @@ use stowbench_engine::{Command, Format, OPENS, Progress};
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
 use crate::leave::{self, Leaving, Next, Step};
+use crate::repair::RepairTool;
 use crate::resize::ResizeTool;
 use crate::save_window::{Answer, SaveWindow};
 use crate::session::{CheckState, MOST_SMOOTH_TRIANGLES, OpenModel, Session};
@@ -34,12 +35,14 @@ enum Tool {
     #[default]
     View,
     Resize,
+    Repair,
 }
 
 pub struct StowBench {
     settings: Settings,
     tool: Tool,
     resize: ResizeTool,
+    repair: RepairTool,
     check: CheckPanel,
     session: Session,
     camera: Camera,
@@ -88,6 +91,7 @@ impl StowBench {
             settings,
             tool: Tool::default(),
             resize: ResizeTool::default(),
+            repair: RepairTool::default(),
             check: CheckPanel::default(),
             session: Session::default(),
             camera: Camera::fitting(1.0),
@@ -248,7 +252,7 @@ impl StowBench {
                 .on_hover_text(text::SAVE_HINT)
                 .clicked();
         });
-        let can_change = self.session.opening().is_none();
+        let can_change = self.can_change();
         let history = self.session.model().filter(|_| can_change);
         let history = history.map(|model| &model.history);
         ui.columns_const(|[left, right]| {
@@ -284,6 +288,7 @@ impl StowBench {
         for (tool, name) in [
             (Tool::View, text::TOOL_VIEW),
             (Tool::Resize, text::TOOL_RESIZE),
+            (Tool::Repair, text::TOOL_REPAIR),
         ] {
             ui.selectable_value(&mut self.tool, tool, name);
         }
@@ -333,25 +338,59 @@ impl StowBench {
     fn edit(&mut self, context: &egui::Context, change: impl FnOnce(&mut OpenModel) -> bool) {
         // The model is about to make way for another one, so a change would be
         // lost.
-        if self.session.opening().is_some() {
+        if !self.can_change() {
             return;
         }
         let Some(model) = self.session.model_mut() else {
             return;
         };
         if change(model) {
-            let radius = radius(model);
-            self.camera.rescale(radius);
+            self.follow_change(context);
+        }
+    }
+
+    /// True if nothing else is about to replace the model.
+    fn can_change(&self) -> bool {
+        let model = self.session.model();
+        self.session.opening().is_none() && model.is_none_or(|model| model.changing().is_none())
+    }
+
+    /// Brings the rest of the window up to date with a changed model.
+    fn follow_change(&mut self, context: &egui::Context) {
+        let Some(model) = self.session.model_mut() else {
+            return;
+        };
+        self.camera.rescale(radius(model));
+        let context = context.clone();
+        model.start_check(move || context.request_repaint());
+        self.resize.start_over();
+    }
+
+    /// Makes a slow change in the background.
+    fn start_change(&mut self, context: &egui::Context, command: Command) {
+        if self.can_change()
+            && let Some(model) = self.session.model_mut()
+        {
             let context = context.clone();
-            model.start_check(move || context.request_repaint());
-            self.resize.start_over();
+            model.start_change(command, move || context.request_repaint());
+        }
+    }
+
+    /// Collects a change that was made in the background.
+    fn update_change(&mut self, context: &egui::Context) {
+        let model = self.session.model_mut();
+        match model.and_then(OpenModel::update_change) {
+            Some(Ok(())) => self.follow_change(context),
+            Some(Err(explanation)) => self.session.show_problem(text::ERROR_CHANGE, explanation),
+            None => {}
         }
     }
 
     fn details(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         ui.add_space(8.0);
         ui.heading(text::MODEL);
-        let can_change = self.session.opening().is_none();
+        let can_change = self.can_change();
+        let is_opening = self.session.opening().is_some();
         let Some(model) = self.session.model_mut() else {
             ui.label(text::NO_MODEL);
             return;
@@ -381,6 +420,15 @@ impl StowBench {
             let color = ui.visuals().warn_fg_color;
             let warning = text::large_model(MOST_SMOOTH_TRIANGLES);
             ui.label(RichText::new(warning).color(color));
+        }
+        // Above the mesh check, because that gets longer when a loose piece is
+        // chosen here.
+        if self.tool == Tool::Repair {
+            ui.add_space(16.0);
+            let (check, camera) = (&mut self.check, &mut self.camera);
+            ui.add_enabled_ui(!is_opening, |ui| {
+                asked.change = self.repair.show(ui, model, check, camera, unit);
+            });
         }
         ui.add_space(16.0);
         if self.check.show(ui, model, &mut self.camera) {
@@ -646,6 +694,7 @@ impl eframe::App for StowBench {
             context.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
 
+        self.update_change(&context);
         self.update_speed_test(&context);
 
         // One model is open at a time, so only the first file is used.
@@ -703,8 +752,11 @@ impl eframe::App for StowBench {
         } else if asked.redo {
             self.edit(&context, OpenModel::redo);
         } else if let Some(change) = asked.change {
-            // The panel has checked that this will work.
-            self.edit(&context, |model| model.apply(change).is_ok());
+            match change {
+                // This is quick, and the panel has checked that it will work.
+                Command::Resize(_) => self.edit(&context, |model| model.apply(change).is_ok()),
+                Command::Repair { .. } => self.start_change(&context, change),
+            }
         }
 
         if self.is_about_open {
@@ -781,7 +833,12 @@ fn filament_list(ui: &mut egui::Ui, model: &OpenModel) {
 
 /// A list that scrolls when it is long. Only the rows that can be seen are
 /// drawn, so it stays fast.
-fn long_list(ui: &mut egui::Ui, id: &str, count: usize, mut row: impl FnMut(&mut egui::Ui, usize)) {
+pub fn long_list(
+    ui: &mut egui::Ui,
+    id: &str,
+    count: usize,
+    mut row: impl FnMut(&mut egui::Ui, usize),
+) {
     let height = ui.spacing().interact_size.y;
     egui::ScrollArea::vertical()
         .id_salt(id)
