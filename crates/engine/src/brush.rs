@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
-use crate::color::{Around, Target};
+use crate::color::{Around, Target, cover_area, edge_area};
 use crate::model::{Mesh, Model, Part};
 use crate::paint::{Cover, FilamentNumber, Paint, Shape, Spot};
 use crate::progress::{Cancelled, Progress, expect_memory};
@@ -137,6 +137,16 @@ impl Surfaces {
         })
     }
 
+    /// Finds the area that an edge fill from a spot would give, as
+    /// [`crate::FillArea::Edges`] does. Each triangle of the part is marked.
+    /// Returns `None` if the part is not prepared.
+    pub fn edge_area(&self, model: &Model, target: Target, degrees: u8) -> Option<Vec<bool>> {
+        let part = model.parts.get(target.part)?;
+        let surface = self.of(part)?;
+        let progress = Progress::default();
+        edge_area(part, target.triangle, degrees, &surface.around, &progress).ok()
+    }
+
     /// Paints what the brush touches. Starting from the hit, that is all of
     /// the surface that is connected inside the brush and faces the person.
     /// Returns false if nothing changed.
@@ -198,14 +208,7 @@ impl Surfaces {
                 .paint
                 .as_ref()
                 .map_or(bare, |paint| paint.spot(triangle));
-            let new = match spot {
-                Spot::Whole(old) if old.or(own) == Some(dab.filament) => None,
-                _ if cover == Cover::All => {
-                    let filament = (own != Some(dab.filament)).then_some(dab.filament);
-                    Some(Spot::Whole(filament))
-                }
-                _ => spot.painted(corners, &brush, dab.filament, own, finest),
-            };
+            let new = spot.paint_with(corners, cover, &brush, dab.filament, own, finest);
             if let Some(spot) = new {
                 let count = mesh.triangles().len();
                 let paint = part
@@ -237,6 +240,18 @@ impl Surface {
             around: Around::new(mesh),
         })
     }
+}
+
+/// Gives an area of a part one filament, as whole triangles. The area marks
+/// each triangle of the part, as [`Surfaces::edge_area`] gives it.
+pub fn fill_area(model: &Model, part: usize, area: &[bool], filament: FilamentNumber) -> Model {
+    let mut model = model.clone();
+    if let Some(part) = model.parts.get_mut(part)
+        && area.len() == part.mesh.triangles().len()
+    {
+        cover_area(part, area, filament);
+    }
+    model
 }
 
 /// Paints a whole stroke at once.

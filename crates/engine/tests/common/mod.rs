@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod package;
+pub mod paint;
 
 use std::fs;
 use std::path::{Path, PathBuf};

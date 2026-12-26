@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use stowbench_engine::{
-    Amount, Command, Dab, Filament, FilamentNumber, FillArea, Format, History, MeshCheck, Model,
-    PaletteChange, Progress, Slicer, Surfaces, open_file, save_copy,
+    Amount, Band, Command, Dab, Filament, FilamentNumber, FillArea, Format, History, MeshCheck,
+    Model, PaletteChange, Progress, Slicer, Surfaces, fill_area, open_file, save_copy,
 };
 
 /// Opening must stay under this many seconds.
@@ -228,6 +228,32 @@ fn main() {
     ] {
         results.measure(name, || brush(&colored, &surfaces, radius));
     }
+    let target = colored.first_hit([40.0, 0.0, 100.0], [0.0, 0.0, -1.0], &[]);
+    let target = target.unwrap();
+    for degrees in [10, 60] {
+        let name = format!("Fill up to edges of {degrees} degrees, shown before a click");
+        let filled = results.measure(&name, || {
+            let area = surfaces.edge_area(&colored, target, degrees).unwrap();
+            fill_area(
+                &colored,
+                target.part,
+                &area,
+                FilamentNumber::new(2).unwrap(),
+            )
+        });
+        let count = filled.parts[0].paint.as_ref().map_or(triangles, |paint| {
+            (0..triangles)
+                .filter(|&at| paint.whole(at).is_some())
+                .count()
+        });
+        println!("{name}: {count} triangles");
+    }
+    let band = Command::Band(Band {
+        from: 2.0,
+        to: 6.0,
+        filament: FilamentNumber::new(2).unwrap(),
+    });
+    results.measure("Paint a band", || drop(band.run(&colored).unwrap()));
     drop((surfaces, colored));
     results.most_seconds = MOST_SECONDS_TO_SIMPLIFY;
     let simplify = Command::Simplify(Amount::Share(0.5));

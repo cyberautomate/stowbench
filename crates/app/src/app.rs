@@ -536,6 +536,13 @@ impl StowBench {
                 _ => None,
             };
             let has_marks = other.is_none();
+            // A preview of paint has the same shape.
+            let other = match self.tool {
+                Tool::Paint if self.paint.has_preview() => {
+                    model.paint_preview().map(|preview| &preview.view)
+                }
+                _ => other,
+            };
             let view = Arc::clone(other.unwrap_or(&model.view));
             let visible = model.visible.clone();
             let response = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -545,12 +552,22 @@ impl StowBench {
             let has_brush = self.has_brush();
             let is_painting = has_brush && self.use_brush(ui, &response);
             self.move_camera(ui, &response, has_brush, is_painting);
-            if self.tool == Tool::Paint && !has_brush {
+            let has_preview = self.can_paint() && self.paint.has_preview();
+            if has_preview {
+                self.hover_edges(ui, &response);
+            } else if let Some(model) = self.session.model_mut() {
+                model.hide_paint();
+            }
+            if self.tool == Tool::Paint && !has_brush && !has_preview {
                 self.paint_on_click(ui, &response, asked);
             }
-            // The brush can have changed it.
+            // The brush or the preview can have changed it.
             let view = match self.session.model() {
                 Some(model) if is_painting => Arc::clone(&model.view),
+                Some(model) if has_preview => {
+                    let preview = model.paint_preview().map(|preview| &preview.view);
+                    Arc::clone(preview.unwrap_or(&model.view))
+                }
                 _ => view,
             };
             if rect.width() >= 1.0 && rect.height() >= 1.0 {
@@ -694,13 +711,25 @@ impl StowBench {
         }
     }
 
-    /// True if dragging on the model paints.
-    fn has_brush(&self) -> bool {
+    /// True if the paint tool can change the model now.
+    fn can_paint(&self) -> bool {
         let has_colors = |model: &OpenModel| !model.model().palette.is_empty();
         self.tool == Tool::Paint
-            && self.paint.has_brush()
             && self.can_change()
             && self.session.model().is_some_and(has_colors)
+    }
+
+    /// True if dragging on the model paints.
+    fn has_brush(&self) -> bool {
+        self.can_paint() && self.paint.has_brush()
+    }
+
+    fn hover_edges(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        let Some(model) = self.session.model_mut() else {
+            return;
+        };
+        let seen = seen(&self.camera, response.rect, model);
+        self.paint.hover_edges(ui, response, &seen, model);
     }
 
     /// Returns true if the mouse is painting.

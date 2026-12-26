@@ -88,7 +88,21 @@ pub const PAINT_WAY: &str = "Way to paint";
 pub const PAINT_CONNECTED: &str = "Fill the connected area";
 pub const PAINT_CONNECTED_HINT: &str = "Everything around the spot that has the same color now";
 pub const PAINT_PART: &str = "Fill the whole part";
+pub const PAINT_PART_HINT: &str = "The part you click, whatever colors it has";
+pub const PAINT_EDGES: &str = "Fill up to sharp edges";
+pub const PAINT_EDGES_HINT: &str =
+    "Everything around the spot, up to where the surface bends sharply";
+pub const PAINT_BAND: &str = "Band between two heights";
+pub const PAINT_BAND_HINT: &str = "Everything between two levels, in all parts";
 pub const PAINT_BRUSH: &str = "Brush";
+pub const PAINT_BRUSH_HINT: &str = "Wherever you drag";
+pub const EDGES_ANGLE: &str = "Angle";
+pub const EDGES_HINT: &str = "Stops where the surface bends by more than this. Point at the model to see the area, and click to paint it.";
+pub const BAND_TOP: &str = "Top";
+pub const BAND_BOTTOM: &str = "Bottom";
+pub const BAND_HINT: &str =
+    "Heights above the bottom of the model. The model shows the band before you paint it.";
+pub const BAND_PAINT: &str = "Paint the band";
 pub const BRUSH_SIZE: &str = "Size";
 pub const BRUSH_HINT: &str = "Drag on the model to paint. To turn it, drag with the right mouse button, or start beside the model.";
 pub const BRUSH_PREPARING: &str = "Getting the brush ready…";
@@ -378,6 +392,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Simplify(_) => "simplify",
         Command::Fill { .. } => "fill",
         Command::Brush(_) => "brush stroke",
+        Command::Band(_) => "height band",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
         Command::Palette(PaletteChange::Remove { .. }) => "remove filament",
@@ -391,7 +406,9 @@ pub fn running(command: &Command) -> &'static str {
         Command::Repair { .. } => "Repairing…",
         Command::Rebuild { .. } => "Rebuilding…",
         Command::Simplify(_) => "Simplifying…",
-        Command::Fill { .. } | Command::Brush(_) | Command::Palette(_) => "Painting…",
+        Command::Fill { .. } | Command::Brush(_) | Command::Band(_) | Command::Palette(_) => {
+            "Painting…"
+        }
     }
 }
 

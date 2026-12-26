@@ -809,6 +809,27 @@ pub(crate) trait Shape {
 }
 
 impl Spot {
+    /// Does the same as [`Spot::painted`], but quickly where the triangle is
+    /// covered completely or has the filament already. `cover` is what the
+    /// shape gives for the triangle.
+    pub(crate) fn paint_with(
+        &self,
+        corners: [[f64; 3]; 3],
+        cover: Cover,
+        shape: &impl Shape,
+        filament: FilamentNumber,
+        own: Option<FilamentNumber>,
+        finest: f64,
+    ) -> Option<Self> {
+        match self {
+            Self::Whole(old) if old.or(own) == Some(filament) => None,
+            _ if cover == Cover::All => {
+                Some(Self::Whole((own != Some(filament)).then_some(filament)))
+            }
+            _ => self.painted(corners, shape, filament, own, finest),
+        }
+    }
+
     /// Paints with a shape. Triangles at its edge are divided until no side is
     /// longer than `finest`. `own` is the filament of spots that have none.
     /// Returns `None` if nothing changes.

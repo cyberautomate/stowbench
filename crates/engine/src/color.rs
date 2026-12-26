@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 
 use crate::model::{Mesh, Model, Part, Placement};
-use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Outline, Paint};
+use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Outline, Paint, Spot};
 use crate::progress::{Cancelled, Progress};
 use crate::tree::{cross_f64, dot_f64, minus_f64, through};
 
@@ -48,6 +48,10 @@ pub enum FillArea {
     Connected,
     /// The whole part, whatever filaments it has.
     Part,
+    /// Everything connected to the spot, up to the edges where the surface
+    /// bends by more than this many degrees. Whatever filaments it has, and
+    /// whole triangles only.
+    Edges { degrees: u8 },
 }
 
 impl PaletteChange {
@@ -204,8 +208,88 @@ pub(crate) fn fill(
     match area {
         FillArea::Part => cover(part, filament),
         FillArea::Connected => fill_connected(part, target, filament, progress)?,
+        FillArea::Edges { degrees } => {
+            let around = Around::new(&part.mesh);
+            let area = edge_area(part, target.triangle, degrees, &around, progress)?;
+            cover_area(part, &area, filament);
+        }
     }
     Ok(model)
+}
+
+/// Finds every triangle that can be reached from the first one without
+/// crossing an edge where the surface bends by more than `degrees`.
+pub(crate) fn edge_area(
+    part: &Part,
+    first: usize,
+    degrees: u8,
+    around: &Around,
+    progress: &Progress,
+) -> Result<Vec<bool>, Cancelled> {
+    let mesh = &part.mesh;
+    let up = |triangle: usize| -> Option<[f64; 3]> {
+        let [a, b, c] = mesh.triangles()[triangle].map(|corner| {
+            let point = mesh.points()[corner as usize];
+            part.placement.apply(point).map(f64::from)
+        });
+        let up = cross_f64(minus_f64(b, a), minus_f64(c, a));
+        let length = dot_f64(up, up).sqrt();
+        (length > 0.0 && length.is_finite()).then(|| up.map(|value| value / length))
+    };
+    // A little room for numbers that are not exact, so that a flat surface is
+    // flat at any angle.
+    let least = f64::from(degrees).to_radians().cos() - 1e-9;
+    let mut area = vec![false; mesh.triangles().len()];
+    area[first] = true;
+    let mut waiting: Vec<(usize, [f64; 3])> = up(first).map(|up| (first, up)).into_iter().collect();
+    let mut done = 0;
+    while let Some((triangle, normal)) = waiting.pop() {
+        progress.step(done, area.len())?;
+        done += 1;
+        let corners = mesh.triangles()[triangle];
+        for side in 0..3 {
+            let ends = [corners[side], corners[(side + 1) % 3]];
+            for (other, _, is_same_way) in around.across(mesh, triangle, ends) {
+                if area[other] {
+                    continue;
+                }
+                // A triangle without area has no direction to compare.
+                let Some(other_normal) = up(other) else {
+                    continue;
+                };
+                // A side that goes the same way in both means that one of
+                // them is flipped.
+                let other_normal = if is_same_way {
+                    other_normal.map(|value| -value)
+                } else {
+                    other_normal
+                };
+                if dot_f64(normal, other_normal) >= least {
+                    area[other] = true;
+                    waiting.push((other, other_normal));
+                }
+            }
+        }
+    }
+    Ok(area)
+}
+
+/// Gives the marked triangles one filament, as a whole.
+pub(crate) fn cover_area(part: &mut Part, area: &[bool], filament: FilamentNumber) {
+    let count = part.mesh.triangles().len();
+    let paint = part.paint.clone();
+    let paint = paint.unwrap_or_else(|| Arc::new(Paint::bare(count)));
+    let mut new = paint.filled(area, &FxHashMap::default(), filament);
+    for (triangle, _) in area.iter().enumerate().filter(|(_, is_in)| **is_in) {
+        if new.is_divided(triangle) {
+            new.set(triangle, Spot::Whole(Some(filament)));
+        }
+    }
+    if new.is_all(filament) {
+        cover(part, filament);
+    } else if new != *paint {
+        part.paint = Some(Arc::new(new));
+    }
 }
 
 /// Gives a whole part one filament.
