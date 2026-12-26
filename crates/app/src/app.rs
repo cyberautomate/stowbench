@@ -19,6 +19,7 @@ use crate::resize::ResizeTool;
 use crate::save_window::{Answer, SaveWindow};
 use crate::session::{CheckState, MOST_SMOOTH_TRIANGLES, OpenModel, Session};
 use crate::settings::{Settings, Unit};
+use crate::simplify::SimplifyTool;
 use crate::speed::{Now, SpeedTest};
 use crate::{about, crash, text, viewport};
 
@@ -38,6 +39,7 @@ enum Tool {
     Resize,
     Repair,
     Rebuild,
+    Simplify,
 }
 
 pub struct StowBench {
@@ -46,6 +48,7 @@ pub struct StowBench {
     resize: ResizeTool,
     repair: RepairTool,
     rebuild: RebuildTool,
+    simplify: SimplifyTool,
     check: CheckPanel,
     session: Session,
     camera: Camera,
@@ -72,6 +75,7 @@ struct Asked {
     undo: bool,
     redo: bool,
     change: Option<Command>,
+    apply_preview: bool,
 }
 
 impl StowBench {
@@ -96,6 +100,7 @@ impl StowBench {
             resize: ResizeTool::default(),
             repair: RepairTool::default(),
             rebuild: RebuildTool::default(),
+            simplify: SimplifyTool::default(),
             check: CheckPanel::default(),
             session: Session::default(),
             camera: Camera::fitting(1.0),
@@ -294,6 +299,7 @@ impl StowBench {
             (Tool::Resize, text::TOOL_RESIZE),
             (Tool::Repair, text::TOOL_REPAIR),
             (Tool::Rebuild, text::TOOL_REBUILD),
+            (Tool::Simplify, text::TOOL_SIMPLIFY),
         ] {
             ui.selectable_value(&mut self.tool, tool, name);
         }
@@ -441,6 +447,12 @@ impl StowBench {
                 asked.change = self.rebuild.show(ui, model, unit);
             });
         }
+        if self.tool == Tool::Simplify {
+            ui.add_space(16.0);
+            ui.add_enabled_ui(!is_opening, |ui| {
+                (asked.change, asked.apply_preview) = self.simplify.show(ui, model, unit);
+            });
+        }
         ui.add_space(16.0);
         if self.check.show(ui, model, &mut self.camera) {
             let context = ui.ctx().clone();
@@ -491,10 +503,21 @@ impl StowBench {
         let mut choose = false;
         self.view_size = (rect.size() * ui.ctx().pixels_per_point()).into();
         if let Some(model) = self.session.model() {
-            let rebuilt = model.rebuilt().filter(|_| self.tool == Tool::Rebuild);
-            let old = rebuilt.filter(|rebuilt| rebuilt.shows_old);
-            let view = Arc::clone(old.map_or(&model.view, |rebuilt| &rebuilt.old_view));
-            let shows_old = old.is_some();
+            // Some tools show another model than the one that is open. Then
+            // the marks of the mesh check are not for it.
+            let other = match self.tool {
+                Tool::Rebuild => model
+                    .rebuilt()
+                    .filter(|rebuilt| rebuilt.shows_old)
+                    .map(|rebuilt| &rebuilt.old_view),
+                Tool::Simplify => model
+                    .preview()
+                    .filter(|preview| !preview.shows_old)
+                    .map(|preview| &preview.view),
+                _ => None,
+            };
+            let has_marks = other.is_none();
+            let view = Arc::clone(other.unwrap_or(&model.view));
             let visible = model.visible.clone();
             let response = ui.allocate_rect(rect, Sense::click_and_drag());
             response.widget_info(|| {
@@ -502,14 +525,13 @@ impl StowBench {
             });
             self.move_camera(ui, &response);
             if rect.width() >= 1.0 && rect.height() >= 1.0 {
-                // The marks are for the model as it is now.
-                let mark = self.check.mark().filter(|_| !shows_old);
+                let mark = self.check.mark().filter(|_| has_marks);
                 let to_camera = self.camera.view();
                 let to_screen = self.camera.projection(rect.width() / rect.height());
                 ui.painter().add(viewport::picture(
                     rect, view, &visible, mark, to_camera, to_screen,
                 ));
-                if !shows_old && let Some(model) = self.session.model() {
+                if has_marks && let Some(model) = self.session.model() {
                     self.check.draw(ui, rect, model, to_screen * to_camera);
                 }
             }
@@ -762,13 +784,13 @@ impl eframe::App for StowBench {
             self.edit(&context, OpenModel::undo);
         } else if asked.redo {
             self.edit(&context, OpenModel::redo);
+        } else if asked.apply_preview {
+            self.edit(&context, OpenModel::apply_preview);
         } else if let Some(change) = asked.change {
             match change {
                 // This is quick, and the panel has checked that it will work.
                 Command::Resize(_) => self.edit(&context, |model| model.apply(change).is_ok()),
-                Command::Repair { .. } | Command::Rebuild { .. } => {
-                    self.start_change(&context, change)
-                }
+                _ => self.start_change(&context, change),
             }
         }
 

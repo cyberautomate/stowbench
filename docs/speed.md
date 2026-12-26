@@ -25,7 +25,7 @@ There is no release yet. For each one, the results of the speed test on a real l
 
 ## Results for each change
 
-Every change to the code is measured on Windows. The results are in the summary of its checks on GitHub. The change is refused if opening, checking, repairing, rebuilding or saving the 2 million triangles takes more than 5 seconds each, or needs more than 2 GB of memory. The computers that do this have no graphics card, so turning is measured there but not judged.
+Every change to the code is measured on Windows. The results are in the summary of its checks on GitHub. The change is refused if opening, checking, repairing, rebuilding or saving the 2 million triangles takes more than 5 seconds each, or needs more than 2 GB of memory. Simplifying them to half may take 30 seconds. The computers that do this have no graphics card, so turning is measured there but not judged.
 
 To run the same test yourself:
 
@@ -48,6 +48,7 @@ These were the results on 2026-12-25, on a Linux computer with 4 processor cores
 | Save as a painted 3MF | 2.71 s | 153 MB |
 | Repair | 2.00 s | 500 MB |
 | Rebuild, to about as many triangles | 3.28 s | 760 MB |
+| Simplify to half | 10.28 s | 1200 MB |
 | Resize | less than 0.01 s | none |
 
 Saving takes longer than opening, because StowBench reads every copy again to make sure it is right.

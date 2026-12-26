@@ -13,6 +13,7 @@ pub const TOOL_VIEW: &str = "View";
 pub const TOOL_RESIZE: &str = "Resize";
 pub const TOOL_REPAIR: &str = "Repair";
 pub const TOOL_REBUILD: &str = "Rebuild";
+pub const TOOL_SIMPLIFY: &str = "Simplify";
 
 pub const UNDO: &str = "Undo";
 pub const UNDO_HINT: &str = "Ctrl+Z";
@@ -63,9 +64,21 @@ pub const REBUILD_PARTS_ABOUT: &str = "The other parts stay as they are.";
 pub const REBUILD_NO_PARTS: &str = "Choose at least one part.";
 pub const REBUILD_LARGE: &str = "That is a lot. The model may turn slowly afterward.";
 pub const REBUILD_APPLY: &str = "Rebuild";
-pub const REBUILD_DONE: &str = "Compare";
-pub const REBUILD_BEFORE: &str = "Before";
-pub const REBUILD_AFTER: &str = "After";
+pub const COMPARE: &str = "Compare";
+pub const BEFORE: &str = "Before";
+pub const AFTER: &str = "After";
+
+pub const SIMPLIFY_ABOUT: &str = "Leaves out triangles where that changes the shape least. Slicers handle lighter models faster. Lines between colors are kept.";
+pub const SIMPLIFY_CHANGE: &str = "Largest change";
+pub const SIMPLIFY_CHANGE_ABOUT: &str =
+    "The surface moves no further than this. 0.05 mm is too little to see on most prints.";
+pub const SIMPLIFY_SHARE: &str = "Share to keep";
+pub const SIMPLIFY_SHARE_ABOUT: &str = "Keeps this part of the triangles.";
+pub const SIMPLIFY_PREVIEW: &str = "Preview";
+pub const SIMPLIFY_NOTHING: &str = "Nothing can be left out with this setting.";
+pub const SIMPLIFY_APPLY: &str = "Apply";
+pub const SIMPLIFY_DISCARD: &str = "Discard";
+pub const ERROR_SHARE: &str = "Type less than 100.";
 
 pub const ERROR_CHANGE: &str = "Could not change the model";
 pub const ERROR_CHANGE_UNEXPECTED: &str =
@@ -167,7 +180,7 @@ problem report on the project page.
 pub const ERROR_UNEXPECTED: &str =
     "Something went wrong inside StowBench while opening this file. The file has not been changed.";
 pub const ERROR_GRAPHICS_LIMIT: &str = "This model has more detail than your graphics card can show. Use another program to simplify it first.";
-pub const ERROR_CHANGE_GRAPHICS_LIMIT: &str = "The new model would have more detail than your graphics card can show. Choose a larger detail size.";
+pub const ERROR_CHANGE_GRAPHICS_LIMIT: &str = "The new model would have more detail than your graphics card can show. Choose settings that give fewer triangles.";
 pub const ERROR_SAVE_UNEXPECTED: &str = "Something went wrong inside StowBench while saving. If there was already a file with this name, it has not been changed.";
 pub const ERROR_START: &str =
     "StowBench could not start its 3D view. Updating your graphics driver may help.";
@@ -334,6 +347,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Resize(_) => "resize",
         Command::Repair { .. } => "repair",
         Command::Rebuild { .. } => "rebuild",
+        Command::Simplify(_) => "simplify",
     }
 }
 
@@ -343,6 +357,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Resize(_) => "Resizing…",
         Command::Repair { .. } => "Repairing…",
         Command::Rebuild { .. } => "Rebuilding…",
+        Command::Simplify(_) => "Simplifying…",
     }
 }
 
@@ -353,6 +368,11 @@ pub fn rebuild_estimate(triangles: usize) -> String {
     let step = 10_usize.pow(digits.saturating_sub(1));
     let rounded = (triangles + step / 2) / step * step;
     format!("Gives about {} triangles.", count(rounded))
+}
+
+/// Says how far a simpler surface is from the old one.
+pub fn moved(length: &str) -> String {
+    format!("The surface moves {length} at most.")
 }
 
 pub fn triangles_changed(old: usize, new: usize) -> String {

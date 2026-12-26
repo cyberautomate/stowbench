@@ -189,18 +189,23 @@ fn compare(ui: &mut egui::Ui, model: &mut OpenModel) {
     let Some(rebuilt) = model.rebuilt() else {
         return;
     };
-    ui.label(RichText::new(text::REBUILD_DONE).strong());
+    ui.label(RichText::new(text::COMPARE).strong());
     let mut shows_old = rebuilt.shows_old;
     let (old, new) = (rebuilt.old_triangles, model.model().triangle_count());
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut shows_old, true, text::REBUILD_BEFORE);
-        ui.selectable_value(&mut shows_old, false, text::REBUILD_AFTER);
-    });
+    before_after(ui, &mut shows_old);
     ui.label(text::triangles_changed(old, new));
     ui.add_space(8.0);
     if let Some(rebuilt) = model.rebuilt_mut() {
         rebuilt.shows_old = shows_old;
     }
+}
+
+/// Chooses which model is shown.
+pub fn before_after(ui: &mut egui::Ui, shows_old: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(shows_old, true, text::BEFORE);
+        ui.selectable_value(shows_old, false, text::AFTER);
+    });
 }
 
 /// Leaves two digits that say something.

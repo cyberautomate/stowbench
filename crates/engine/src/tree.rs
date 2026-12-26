@@ -41,6 +41,7 @@ struct Group {
 pub(crate) struct Nearest {
     /// The position of the triangle in the original list.
     pub triangle: u32,
+    pub corners: Triangle,
     pub point: Point,
 }
 
@@ -96,6 +97,11 @@ impl Tree {
         })
     }
 
+    /// All triangles, with neighbours close to each other.
+    pub fn sorted(&self) -> &[Triangle] {
+        &self.triangles
+    }
+
     /// How much of the view from a spot is the inside of the surface: 1 if it
     /// is inside a closed surface, and 0 if it is outside.
     ///
@@ -127,11 +133,22 @@ impl Tree {
 
     /// Returns `None` only if there are no triangles.
     pub fn nearest(&self, spot: Point) -> Option<Nearest> {
+        self.nearest_within(spot, f32::INFINITY, 0.0)
+    }
+
+    /// Looks for something nearer than a distance. Stops early if it finds
+    /// something that is near enough. Both are the squares of distances.
+    pub fn nearest_within(&self, spot: Point, limit: f32, enough: f32) -> Option<Nearest> {
         let mut best = None;
-        let mut limit = f32::INFINITY;
+        let mut limit = limit;
         // The nearer half first, so that most of the other can be skipped.
-        let mut waiting = vec![(0.0, 0)];
-        while let Some((distance, index)) = waiting.pop() {
+        // A list of a fixed size, because asking for memory is slow. Every
+        // level adds one, and halving gives far fewer levels than this.
+        let mut waiting = [(0.0, 0); 64];
+        let mut count = 1;
+        while count > 0 {
+            count -= 1;
+            let (distance, index) = waiting[count];
             if distance >= limit {
                 continue;
             }
@@ -145,7 +162,8 @@ impl Tree {
                 if halves[0].0 < halves[1].0 {
                     halves.reverse();
                 }
-                waiting.extend(halves);
+                waiting[count..count + 2].copy_from_slice(&halves);
+                count += 2;
                 continue;
             }
             for at in group.first as usize..group.end as usize {
@@ -156,8 +174,12 @@ impl Tree {
                     limit = distance;
                     best = Some(Nearest {
                         triangle: self.original[at],
+                        corners: self.triangles[at],
                         point,
                     });
+                    if distance <= enough {
+                        return best;
+                    }
                 }
             }
         }

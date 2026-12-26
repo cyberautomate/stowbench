@@ -15,6 +15,7 @@ mod resize;
 mod save_window;
 mod session;
 mod settings;
+mod simplify;
 mod speed;
 mod text;
 mod viewport;

@@ -10,6 +10,7 @@ use crate::paint::Paint;
 use crate::progress::{Cancelled, Progress, expect_memory};
 use crate::rebuild::{Estimate, Grid, rebuild};
 use crate::repair::repair;
+use crate::simplify::{Goal, simplify};
 
 /// The largest and smallest size that a resize may give, in millimetres.
 /// Anything outside is almost certainly a slip of the finger.
@@ -32,6 +33,17 @@ pub enum Command {
         /// Positions in [`Model::parts`].
         parts: Vec<usize>,
     },
+    /// Leaves out triangles where that changes the shape least.
+    Simplify(Amount),
+}
+
+/// How far to simplify a model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Amount {
+    /// Keep this share of the triangles of each part, from 0 to 1.
+    Share(f64),
+    /// Move the surface no further than this, in millimetres.
+    Change(f64),
 }
 
 /// Some triangles of a part.
@@ -102,6 +114,9 @@ impl Command {
             Self::Resize(factors) => resize(model, *factors),
             Self::Repair { remove } => repair_parts(model, remove, progress),
             Self::Rebuild { detail, parts } => rebuild_parts(model, *detail, parts, progress),
+            Self::Simplify(amount) => {
+                simplify_model(model, *amount, progress).map(|(model, _)| model)
+            }
         }
     }
 }
@@ -233,6 +248,64 @@ fn rebuild_parts(
     Ok(model)
 }
 
+/// More than it takes to simplify each triangle of the largest mesh.
+const BYTES_TO_SIMPLIFY: usize = 600;
+
+/// Simplifies every part. Also returns how far the surface has moved at most,
+/// in millimetres.
+pub fn simplify_model(
+    model: &Model,
+    amount: Amount,
+    progress: &Progress,
+) -> Result<(Model, f64), EditError> {
+    let (Amount::Share(value) | Amount::Change(value)) = amount;
+    if !value.is_finite() || value <= 0.0 {
+        return Err(EditError::NotAboveZero);
+    }
+    let sizes = model.parts.iter().map(|part| part.mesh.triangles().len());
+    let largest = sizes.clone().max().unwrap_or(0);
+    expect_memory(largest.saturating_mul(BYTES_TO_SIMPLIFY)).map_err(|_| EditError::OutOfMemory)?;
+    let total: usize = sizes.sum();
+
+    let mut model = model.clone();
+    let mut furthest = 0.0_f64;
+    // Copies of a part can share the result if they are stretched the same.
+    let mut done: HashMap<_, Option<NewMesh>> = HashMap::new();
+    let mut before = 0;
+    for part in &mut model.parts {
+        let share = |triangles: usize| triangles as f32 / total.max(1) as f32;
+        let count = part.mesh.triangles().len();
+        let progress = progress.part(share(before), share(before + count));
+        before += count;
+        let paint = part.paint.as_ref().map(Arc::as_ptr);
+        let stretch = part
+            .placement
+            .0
+            .map(|[x, y, z, _]| [x, y, z].map(f64::to_bits));
+        let simpler = match done.entry((Arc::as_ptr(&part.mesh), paint, stretch)) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => {
+                let goal = match amount {
+                    Amount::Share(share) => Goal::Triangles((count as f64 * share).ceil() as usize),
+                    Amount::Change(limit) => Goal::Change(limit),
+                };
+                let paint = part.paint.as_deref();
+                let result = simplify(&part.mesh, paint, &part.placement, goal, &progress)
+                    .map_err(|Cancelled| EditError::Cancelled)?;
+                new.insert(result.map(|simpler| {
+                    furthest = furthest.max(simpler.moved);
+                    (Arc::new(simpler.mesh), simpler.paint.map(Arc::new))
+                }))
+            }
+        };
+        if let Some((mesh, paint)) = simpler {
+            part.mesh = Arc::clone(mesh);
+            part.paint.clone_from(paint);
+        }
+    }
+    Ok((model, furthest))
+}
+
 fn resize(model: &Model, factors: [f64; 3]) -> Result<Model, EditError> {
     if !factors.iter().all(|&f| f.is_finite() && f > 0.0) {
         return Err(EditError::NotAboveZero);
@@ -300,8 +373,8 @@ impl History {
     }
 
     /// Adds a change that was made already, to the model that is open now.
-    pub fn put(&mut self, command: Command, changed: Model) {
-        let before = std::mem::replace(&mut self.now, Arc::new(changed));
+    pub fn put(&mut self, command: Command, changed: impl Into<Arc<Model>>) {
+        let before = std::mem::replace(&mut self.now, changed.into());
         self.done.push((command, before));
         self.undone.clear();
     }

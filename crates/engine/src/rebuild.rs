@@ -7,14 +7,13 @@
 //! See Ju and others, "Dual Contouring of Hermite Data".
 
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 
 use rustc_hash::FxHashMap;
 
 use crate::check::Joined;
 use crate::model::{Mesh, Placement};
 use crate::paint::{FilamentNumber, Paint};
+use crate::parallel::in_parallel;
 use crate::progress::{Cancelled, Progress};
 use crate::tree::{Tree, cross, dot, minus, nearest_on};
 
@@ -25,8 +24,6 @@ const MARGIN: usize = 2;
 const EDGE: f32 = 0.01;
 /// A direction in which the surface bends less than this counts as flat.
 const FLAT: f32 = 0.05;
-/// How much work a thread takes at a time.
-const BATCH: usize = 1 << 12;
 
 /// The cubes around a mesh. They are cubes in the model, but can be stretched
 /// before the part is placed there.
@@ -823,46 +820,6 @@ impl Old<'_> {
             });
         best.1
     }
-}
-
-/// Works out something for every number below `count`, on all processor cores.
-fn in_parallel<T: Send>(
-    count: usize,
-    progress: &Progress,
-    work: impl Fn(usize) -> T + Sync,
-) -> Result<Vec<T>, Cancelled> {
-    let batches = count.div_ceil(BATCH);
-    let next = AtomicUsize::new(0);
-    let run = || {
-        let mut done = Vec::new();
-        loop {
-            let batch = next.fetch_add(1, Ordering::Relaxed);
-            if batch >= batches {
-                return Ok(done);
-            }
-            progress.at(batch, batches)?;
-            let range = batch * BATCH..((batch + 1) * BATCH).min(count);
-            done.push((batch, range.map(&work).collect::<Vec<T>>()));
-        }
-    };
-    let cores = thread::available_parallelism().map_or(1, usize::from);
-    let mut done = thread::scope(|scope| {
-        let others: Vec<_> = (1..cores.min(batches)).map(|_| scope.spawn(run)).collect();
-        let mut all = run()?;
-        for other in others {
-            match other.join() {
-                Ok(done) => all.extend(done?),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        Ok(all)
-    })?;
-    done.sort_unstable_by_key(|(batch, _)| *batch);
-    let mut all = Vec::with_capacity(count);
-    for (_, batch) in done {
-        all.extend(batch);
-    }
-    Ok(all)
 }
 
 #[cfg(test)]

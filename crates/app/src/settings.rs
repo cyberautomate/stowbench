@@ -95,6 +95,16 @@ impl Unit {
         format!("{value:.digits$}")
     }
 
+    /// Writes a very small length, with the unit.
+    pub fn small_length(self, millimetres: f64) -> String {
+        let value = millimetres / self.in_millimetres();
+        let digits = match self {
+            Self::Millimetres => 3,
+            Self::Inches => 4,
+        };
+        format!("{value:.digits$} {}", self.symbol())
+    }
+
     pub fn length(self, millimetres: f64) -> String {
         format!("{} {}", self.number(millimetres), self.symbol())
     }
