@@ -223,9 +223,9 @@ fn colors_stay_and_new_triangles_match() {
     assert_eq!(new.mesh.triangles().len(), 12);
     let two = NonZeroU16::new(2);
     let (old_paint, new_paint) = (old.paint.as_ref().unwrap(), new.paint.as_ref().unwrap());
-    assert_eq!(new_paint.whole()[..8], old_paint.whole()[..8]);
+    assert!((0..8).all(|index| new_paint.whole(index) == old_paint.whole(index)));
     // The two that close the top.
-    assert_eq!(new_paint.whole()[10..], [two, two]);
+    assert_eq!([10, 11].map(|index| new_paint.whole(index)), [two, two]);
 
     // Every spot on the divided triangle still has its color.
     let spots = |model: &Model| {

@@ -4,7 +4,9 @@ use eframe::egui::{self, RichText, Sense};
 use stowbench_engine::{Command, Filament, FilamentNumber, FillArea, Model, PaletteChange, Target};
 
 use crate::app::{long_list, progress_bar};
+use crate::brush::{BrushTool, Seen};
 use crate::session::OpenModel;
+use crate::settings::Unit;
 use crate::text;
 
 /// The colors that new filaments get, if the model doesn't have them yet.
@@ -25,13 +27,26 @@ const COLORS: [[u8; 3]; 10] = [
 pub struct PaintTool {
     /// The position of the filament to paint with.
     chosen: usize,
-    area: FillArea,
+    way: Way,
+    brush: BrushTool,
     /// What is in the name box while the person types there.
     name: Option<String>,
     /// True while the person chooses what to use instead of a filament.
     is_removing: bool,
     /// Goes up whenever the next change to a filament is another step to undo.
     step: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Fill(FillArea),
+    Brush,
+}
+
+impl Default for Way {
+    fn default() -> Self {
+        Self::Fill(FillArea::Connected)
+    }
 }
 
 /// A change to the palette, and the step it belongs to.
@@ -41,25 +56,70 @@ impl PaintTool {
     /// Forgets what depends on the model that was open before.
     pub fn start_over(&mut self) {
         *self = Self {
-            area: self.area,
+            way: self.way,
+            brush: std::mem::take(&mut self.brush),
             step: self.step + 1,
             ..Self::default()
         };
     }
 
-    /// The change for a click on the model. There is none if the model has no
-    /// filaments yet.
+    /// Does the same when another file was opened.
+    pub fn forget_model(&mut self) {
+        self.start_over();
+        self.brush.forget_model();
+    }
+
+    pub fn has_brush(&self) -> bool {
+        self.way == Way::Brush
+    }
+
+    /// The filament to paint with. There is none if the model has no filaments
+    /// yet.
+    fn filament_for(&self, model: &Model) -> Option<FilamentNumber> {
+        number(self.chosen.min(model.palette.len().checked_sub(1)?))
+    }
+
+    /// The change for a click on the model.
     pub fn click(&self, model: &Model, target: Target) -> Option<Command> {
-        let chosen = self.chosen.min(model.palette.len().checked_sub(1)?);
+        let Way::Fill(area) = self.way else {
+            return None;
+        };
         Some(Command::Fill {
             target,
-            filament: number(chosen)?,
-            area: self.area,
+            filament: self.filament_for(model)?,
+            area,
         })
     }
 
+    /// Paints with the brush. Returns true if the mouse is painting.
+    pub fn use_brush(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        seen: &Seen<'_>,
+        model: &mut OpenModel,
+    ) -> bool {
+        let Some(filament) = self.filament_for(model.model()) else {
+            return false;
+        };
+        // Every stroke is a step of its own.
+        self.step += 1;
+        let step = self.step;
+        let brush = &mut self.brush;
+        brush.update(ui, response, seen, model, filament, step)
+    }
+
+    pub fn brush(&mut self) -> &mut BrushTool {
+        &mut self.brush
+    }
+
     /// Shows the panel. Returns the change that the person made there.
-    pub fn show(&mut self, ui: &mut egui::Ui, model: &mut OpenModel) -> Option<PaletteStep> {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        model: &mut OpenModel,
+        unit: Unit,
+    ) -> Option<PaletteStep> {
         ui.heading(text::TOOL_PAINT);
         if model.is_busy()
             && let Some((command, progress)) = model.changing()
@@ -86,10 +146,16 @@ impl PaintTool {
         ui.label(text::PAINT_ABOUT);
         ui.add_space(8.0);
 
-        ui.label(RichText::new(text::PAINT_AREA).strong());
-        ui.radio_value(&mut self.area, FillArea::Connected, text::PAINT_CONNECTED)
+        ui.label(RichText::new(text::PAINT_WAY).strong());
+        let connected = Way::Fill(FillArea::Connected);
+        ui.radio_value(&mut self.way, connected, text::PAINT_CONNECTED)
             .on_hover_text(text::PAINT_CONNECTED_HINT);
-        ui.radio_value(&mut self.area, FillArea::Part, text::PAINT_PART);
+        let part = Way::Fill(FillArea::Part);
+        ui.radio_value(&mut self.way, part, text::PAINT_PART);
+        ui.radio_value(&mut self.way, Way::Brush, text::PAINT_BRUSH);
+        if self.has_brush() {
+            self.brush.show(ui, unit);
+        }
         ui.add_space(8.0);
 
         ui.label(RichText::new(text::FILAMENTS).strong());

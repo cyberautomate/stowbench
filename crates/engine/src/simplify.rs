@@ -355,7 +355,7 @@ impl Work {
                 work.distances[corner] = work.distances[corner].plus(&plane).plus(&near);
 
                 let other = joints[side as usize];
-                let color = |triangle| paint.map(|paint| paint.whole()[triangle]);
+                let color = |triangle| paint.map(|paint| paint.whole(triangle));
                 if other != NONE && color(triangle) == color(other as usize / 3) {
                     continue;
                 }
@@ -581,7 +581,7 @@ impl Work {
         let mut colors = corners
             .iter()
             .filter(|&&corner| self.others(corner).contains(&to))
-            .map(|&corner| paint.map(|paint| paint.whole()[corner as usize / 3]));
+            .map(|&corner| paint.map(|paint| paint.whole(corner as usize / 3)));
         let first = colors.next();
         colors.next() != first
     }
@@ -870,7 +870,7 @@ impl Work {
                 if self.lines[from as usize] == 0 || self.lines[to as usize] == 0 {
                     continue;
                 }
-                let color = |triangle| paint.map(|paint| paint.whole()[triangle]);
+                let color = |triangle| paint.map(|paint| paint.whole(triangle));
                 sides
                     .entry(edge(from, to))
                     .and_modify(|(other, is_line)| *is_line = color(*other) != color(triangle))

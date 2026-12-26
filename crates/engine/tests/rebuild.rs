@@ -170,7 +170,8 @@ fn colors_are_copied_from_the_old_surface() {
     assert_eq!(found(&new), []);
     let paint = new.parts[0].paint.as_ref().unwrap();
     let mut areas = [0.0; 3];
-    for (corners, filament) in corners(&new.parts[0].mesh).zip(paint.whole()) {
+    for (index, corners) in corners(&new.parts[0].mesh).enumerate() {
+        let filament = paint.whole(index);
         let [a, b, c] = corners;
         let [u, v] = [b, c].map(|p| [p[0] - a[0], p[1] - a[1]]);
         let area = (u[0] * v[1] - u[1] * v[0]).abs() / 2.0;

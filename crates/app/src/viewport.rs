@@ -2,13 +2,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu::{self, util::DeviceExt};
 use glam::{Mat4, Vec3, Vec4};
-use stowbench_engine::{Bounds, FilamentNumber, Mesh, Model, Paint, Part};
+use stowbench_engine::{Bounds, FilamentNumber, Mesh, Model, Paint, PaintBlock, Part};
 
 /// Bits of depth. The window and the drawing setup must agree on this.
 pub const DEPTH_BITS: u8 = 32;
@@ -42,22 +43,35 @@ pub struct Mark {
 }
 
 struct ViewMesh {
-    /// What this was made from.
-    source: (Arc<Mesh>, Option<Arc<Paint>>),
+    shape: Arc<ViewShape>,
+    paint: Option<Arc<Paint>>,
+    /// One for each block of the paint. Empty if nothing is painted, because
+    /// the triangles of the mesh will do then.
+    blocks: Vec<Arc<ViewBlock>>,
+}
+
+/// The points of a mesh.
+struct ViewShape {
+    source: Arc<Mesh>,
     /// The point of the source that is at zero here.
     center: [f32; 3],
     /// Centered on zero. Far from it, small numbers lose detail and the
     /// picture shakes.
     points: Vec<[f32; 3]>,
-    triangles: ViewTriangles,
 }
 
-enum ViewTriangles {
-    /// Nothing is painted, so the list in the source will do.
-    Unpainted,
-    /// Grouped by the filament on them. `None` means the part's own.
-    Painted(Vec<(Option<FilamentNumber>, Vec<[u32; 3]>)>),
+/// Some triangles of a mesh, grouped by the filament on them. `None` means the
+/// part's own. A brush stroke changes only a few blocks, and the others can
+/// stay on the graphics card.
+struct ViewBlock {
+    source: Arc<PaintBlock>,
+    /// Positions in the points of the shape.
+    triangles: Vec<Group<[u32; 3]>>,
+    /// The pieces of divided triangles, with points of their own.
+    pieces: Vec<Group<[[f32; 3]; 3]>>,
 }
+
+type Group<T> = (Option<FilamentNumber>, Vec<T>);
 
 struct ViewPart {
     mesh: usize,
@@ -87,17 +101,26 @@ impl ViewModel {
         let old_meshes: HashMap<_, _> = old
             .into_iter()
             .flat_map(|old| &old.meshes)
-            .map(|mesh| (shape_of(&mesh.source.0, mesh.source.1.as_ref()), mesh))
+            .map(|mesh| (shape_of(&mesh.shape.source, mesh.paint.as_ref()), mesh))
+            .collect();
+        // Each with the last mesh that has this shape
+        let old_shapes: HashMap<_, _> = old
+            .into_iter()
+            .flat_map(|old| &old.meshes)
+            .map(|mesh| (Arc::as_ptr(&mesh.shape.source), &**mesh))
             .collect();
         let mut parts = Vec::with_capacity(model.parts.len());
         for part in &model.parts {
             let shape = shape_of(&part.mesh, part.paint.as_ref());
             let mesh = *known.entry(shape).or_insert_with(|| {
                 let old = old_meshes.get(&shape).map(|&mesh| Arc::clone(mesh));
-                meshes.push(old.unwrap_or_else(|| Arc::new(ViewMesh::new(part))));
+                meshes.push(old.unwrap_or_else(|| {
+                    let like = old_shapes.get(&Arc::as_ptr(&part.mesh)).copied();
+                    Arc::new(ViewMesh::new(part, like))
+                }));
                 meshes.len() - 1
             });
-            let center = meshes[mesh].center;
+            let center = meshes[mesh].shape.center;
             let rows = part.placement.0;
             let place = |row: usize| {
                 let [x, y, z, distance] = rows[row];
@@ -131,46 +154,69 @@ impl ViewModel {
 }
 
 impl ViewMesh {
-    fn new(part: &Part) -> Self {
-        let center = part
-            .mesh
-            .bounds()
-            .map_or([0.0; 3], |bounds| bounds.center());
-        let points = part.mesh.points().iter();
-        let mut mesh = Self {
-            source: (Arc::clone(&part.mesh), part.paint.clone()),
+    /// `like` is another mesh with the same shape, which can lend what has not
+    /// changed.
+    fn new(part: &Part, like: Option<&Self>) -> Self {
+        let shape = match like {
+            Some(like) => Arc::clone(&like.shape),
+            None => Arc::new(ViewShape::new(&part.mesh)),
+        };
+        let paint = part.paint.clone();
+        let old = like.map_or(&[][..], |like| &like.blocks);
+        let blocks = paint.iter().flat_map(|paint| paint.blocks());
+        let blocks = blocks.enumerate().map(|(index, block)| {
+            // Paint is changed one triangle at a time, so a block never moves.
+            match old.get(index) {
+                Some(old) if Arc::ptr_eq(&old.source, block) => Arc::clone(old),
+                _ => Arc::new(ViewBlock::new(&shape, index, block)),
+            }
+        });
+        Self {
+            blocks: blocks.collect(),
+            shape,
+            paint,
+        }
+    }
+}
+
+impl ViewShape {
+    fn new(mesh: &Arc<Mesh>) -> Self {
+        let center = mesh.bounds().map_or([0.0; 3], |bounds| bounds.center());
+        let points = mesh.points().iter();
+        Self {
+            source: Arc::clone(mesh),
             center,
             points: points
                 .map(|p| [p[0] - center[0], p[1] - center[1], p[2] - center[2]])
                 .collect(),
-            triangles: ViewTriangles::Unpainted,
-        };
-        if let Some(paint) = &part.paint {
-            mesh.group_by_filament(&part.mesh, paint);
         }
-        mesh
     }
+}
 
+impl ViewBlock {
     /// Puts triangles with the same filament together, so that each group can
-    /// be drawn in one go. Pieces of divided triangles get points of their own.
-    fn group_by_filament(&mut self, mesh: &Mesh, paint: &Paint) {
-        let mut groups: BTreeMap<Option<FilamentNumber>, Vec<[u32; 3]>> = BTreeMap::new();
-        for (index, (&triangle, &filament)) in
-            mesh.triangles().iter().zip(paint.whole()).enumerate()
-        {
-            if !paint.is_divided(index) {
-                groups.entry(filament).or_default().push(triangle);
-                continue;
+    /// be drawn in one go.
+    fn new(shape: &ViewShape, index: usize, block: &Arc<PaintBlock>) -> Self {
+        let mut triangles: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut pieces: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let all = shape.source.triangles().iter();
+        let own = all.skip(index * PaintBlock::SIZE).take(PaintBlock::SIZE);
+        for (at, &triangle) in own.enumerate() {
+            if block.is_divided(at) {
+                let corners = triangle.map(|point| shape.points[point as usize]);
+                block.pieces(at, corners, |corners, filament| {
+                    pieces.entry(filament).or_default().push(corners);
+                });
+            } else {
+                let filament = block.whole(at);
+                triangles.entry(filament).or_default().push(triangle);
             }
-            let corners = triangle.map(|point| self.points[point as usize]);
-            paint.pieces(index, corners, |corners, filament| {
-                let first = self.points.len() as u32;
-                self.points.extend(corners);
-                let piece = [first, first + 1, first + 2];
-                groups.entry(filament).or_default().push(piece);
-            });
         }
-        self.triangles = ViewTriangles::Painted(groups.into_iter().collect());
+        Self {
+            source: Arc::clone(block),
+            triangles: triangles.into_iter().collect(),
+            pieces: pieces.into_iter().collect(),
+        }
     }
 }
 
@@ -211,10 +257,24 @@ struct Uploaded {
 }
 
 struct UploadedMesh {
-    points: wgpu::Buffer,
-    /// Grouped by filament. Very large groups need more than one buffer.
-    triangles: Vec<(Option<FilamentNumber>, wgpu::Buffer, u32)>,
+    points: Arc<wgpu::Buffer>,
+    triangles: UploadedTriangles,
 }
+
+enum UploadedTriangles {
+    /// Very long lists need more than one buffer.
+    Unpainted(Vec<(wgpu::Buffer, u32)>),
+    Painted(Vec<Arc<UploadedBlock>>),
+}
+
+/// Each list has everything in a block, one group after another. The groups
+/// come with the range they have in it.
+struct UploadedBlock {
+    triangles: Option<(wgpu::Buffer, Groups)>,
+    pieces: Option<(wgpu::Buffer, Groups)>,
+}
+
+type Groups = Vec<(Option<FilamentNumber>, Range<u32>)>;
 
 /// Many small values of one kind in one buffer.
 struct Uniforms<T> {
@@ -251,7 +311,7 @@ pub fn graphics_options(is_speed_test: bool) -> egui_wgpu::WgpuConfiguration {
 pub fn can_show(model: &ViewModel) -> bool {
     let longest = LONGEST_LIST.get().copied().unwrap_or(u64::MAX);
     let mut meshes = model.meshes.iter();
-    meshes.all(|mesh| size_of_val(mesh.points.as_slice()) as u64 <= longest)
+    meshes.all(|mesh| size_of_val(mesh.shape.points.as_slice()) as u64 <= longest)
 }
 
 /// Sets up drawing. Call once, when the window is created.
@@ -383,13 +443,13 @@ impl CallbackTrait for Picture {
             // Free what is no longer needed first, so that an old and a new
             // model are never both held.
             let old = renderer.uploaded.take();
-            let kept = old.map_or_else(Vec::new, |old| old.meshes_for(&self.model));
+            let kept = old.map_or_else(Kept::default, Uploaded::keep);
             renderer.uploaded = Some(Uploaded::new(
                 device,
                 &renderer.layout,
                 renderer.alignment,
                 &self.model,
-                kept,
+                &kept,
                 queue,
             ));
         }
@@ -433,12 +493,35 @@ impl CallbackTrait for Picture {
             }
             uploaded.parts.select(pass, 0, index);
             let mesh = &uploaded.meshes[part.mesh];
-            pass.set_vertex_buffer(0, mesh.points.slice(..));
-            for (filament, triangles, corners) in &mesh.triangles {
+            let color = |pass: &mut wgpu::RenderPass<'static>, filament: Option<_>| {
                 let color = color_index(filament.or(part.filament));
                 uploaded.colors.select(pass, 1, color);
+            };
+            pass.set_vertex_buffer(0, mesh.points.slice(..));
+            let blocks = match &mesh.triangles {
+                UploadedTriangles::Unpainted(lists) => {
+                    color(pass, None);
+                    for (triangles, corners) in lists {
+                        pass.set_index_buffer(triangles.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..*corners, 0, 0..1);
+                    }
+                    continue;
+                }
+                UploadedTriangles::Painted(blocks) => blocks,
+            };
+            for (triangles, groups) in blocks.iter().filter_map(|block| block.triangles.as_ref()) {
                 pass.set_index_buffer(triangles.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..*corners, 0, 0..1);
+                for (filament, range) in groups {
+                    color(pass, *filament);
+                    pass.draw_indexed(range.clone(), 0, 0..1);
+                }
+            }
+            for (pieces, groups) in blocks.iter().filter_map(|block| block.pieces.as_ref()) {
+                pass.set_vertex_buffer(0, pieces.slice(..));
+                for (filament, range) in groups {
+                    color(pass, *filament);
+                    pass.draw(range.clone(), 0..1);
+                }
             }
         }
         let Some(mark) = &renderer.mark else {
@@ -513,21 +596,30 @@ impl<T: bytemuck::Pod> Uniforms<T> {
     }
 }
 
+/// What is on the graphics card already, by what it was made from. The sources
+/// are kept too, so an address can't mean something else by now.
+#[derive(Default)]
+struct Kept {
+    shapes: HashMap<*const ViewShape, Arc<wgpu::Buffer>>,
+    blocks: HashMap<*const ViewBlock, Arc<UploadedBlock>>,
+    meshes: HashMap<*const ViewMesh, Arc<UploadedMesh>>,
+    _source: Option<Arc<ViewModel>>,
+}
+
 impl Uploaded {
-    /// For each mesh of a new model, the one that is on the graphics card
-    /// already.
-    fn meshes_for(self, model: &ViewModel) -> Vec<Option<Arc<UploadedMesh>>> {
-        let known: HashMap<_, _> = self
-            .source
-            .meshes
-            .iter()
-            .map(Arc::as_ptr)
-            .zip(&self.meshes)
-            .collect();
-        let meshes = model.meshes.iter();
-        meshes
-            .map(|mesh| known.get(&Arc::as_ptr(mesh)).map(|&mesh| Arc::clone(mesh)))
-            .collect()
+    fn keep(self) -> Kept {
+        let mut kept = Kept::default();
+        for (source, mesh) in self.source.meshes.iter().zip(self.meshes) {
+            let shape = Arc::as_ptr(&source.shape);
+            kept.shapes.insert(shape, Arc::clone(&mesh.points));
+            if let UploadedTriangles::Painted(blocks) = &mesh.triangles {
+                let sources = source.blocks.iter().map(Arc::as_ptr);
+                kept.blocks.extend(sources.zip(blocks.iter().cloned()));
+            }
+            kept.meshes.insert(Arc::as_ptr(source), mesh);
+        }
+        kept._source = Some(self.source);
+        kept
     }
 
     fn new(
@@ -535,21 +627,18 @@ impl Uploaded {
         layout: &wgpu::BindGroupLayout,
         alignment: usize,
         model: &Arc<ViewModel>,
-        kept: Vec<Option<Arc<UploadedMesh>>>,
+        kept: &Kept,
         queue: &wgpu::Queue,
     ) -> Self {
         let colors = Uniforms::new(device, layout, alignment, model.colors.len());
         colors.write(queue, model.colors.iter().copied());
+        let mesh = |mesh: &Arc<ViewMesh>| match kept.meshes.get(&Arc::as_ptr(mesh)) {
+            Some(known) => Arc::clone(known),
+            None => Arc::new(UploadedMesh::new(device, mesh, kept)),
+        };
         Self {
             source: Arc::clone(model),
-            meshes: model
-                .meshes
-                .iter()
-                .zip(kept.into_iter().chain(std::iter::repeat(None)))
-                .map(|(mesh, kept)| {
-                    kept.unwrap_or_else(|| Arc::new(UploadedMesh::new(device, mesh)))
-                })
-                .collect(),
+            meshes: model.meshes.iter().map(mesh).collect(),
             parts: Uniforms::new(device, layout, alignment, model.parts.len()),
             colors,
         }
@@ -557,30 +646,67 @@ impl Uploaded {
 }
 
 impl UploadedMesh {
-    fn new(device: &wgpu::Device, mesh: &ViewMesh) -> Self {
-        let groups: Vec<(_, &[[u32; 3]])> = match &mesh.triangles {
-            ViewTriangles::Unpainted => vec![(None, mesh.source.0.triangles())],
-            ViewTriangles::Painted(groups) => groups
-                .iter()
-                .map(|(filament, triangles)| (*filament, triangles.as_slice()))
-                .collect(),
+    fn new(device: &wgpu::Device, mesh: &ViewMesh, kept: &Kept) -> Self {
+        let points = match kept.shapes.get(&Arc::as_ptr(&mesh.shape)) {
+            Some(known) => Arc::clone(known),
+            None => Arc::new(upload(
+                device,
+                &mesh.shape.points,
+                wgpu::BufferUsages::VERTEX,
+            )),
         };
+        let blocks = mesh.blocks.iter();
+        let blocks = blocks.map(|block| match kept.blocks.get(&Arc::as_ptr(block)) {
+            Some(known) => Arc::clone(known),
+            None => Arc::new(UploadedBlock::new(device, block)),
+        });
         Self {
-            points: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("points"),
-                contents: bytemuck::cast_slice(&mesh.points),
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
-            triangles: groups
-                .into_iter()
-                .flat_map(|(filament, triangles)| {
-                    upload_triangles(device, triangles)
-                        .into_iter()
-                        .map(move |(buffer, corners)| (filament, buffer, corners))
-                })
-                .collect(),
+            points,
+            triangles: if mesh.paint.is_some() {
+                UploadedTriangles::Painted(blocks.collect())
+            } else {
+                let triangles = mesh.shape.source.triangles();
+                UploadedTriangles::Unpainted(upload_triangles(device, triangles))
+            },
         }
     }
+}
+
+impl UploadedBlock {
+    fn new(device: &wgpu::Device, block: &ViewBlock) -> Self {
+        Self {
+            triangles: upload_groups(device, &block.triangles, wgpu::BufferUsages::INDEX),
+            pieces: upload_groups(device, &block.pieces, wgpu::BufferUsages::VERTEX),
+        }
+    }
+}
+
+/// Puts groups of triangles in one buffer. Returns `None` if there are none.
+fn upload_groups<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    groups: &[Group<T>],
+    usage: wgpu::BufferUsages,
+) -> Option<(wgpu::Buffer, Groups)> {
+    let mut all = Vec::with_capacity(groups.iter().map(|(_, group)| group.len()).sum());
+    let mut ranges = Vec::with_capacity(groups.len());
+    for (filament, group) in groups {
+        let start = all.len() as u32 * 3;
+        all.extend_from_slice(group);
+        ranges.push((*filament, start..all.len() as u32 * 3));
+    }
+    (!all.is_empty()).then(|| (upload(device, &all, usage), ranges))
+}
+
+fn upload<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    values: &[T],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("model"),
+        contents: bytemuck::cast_slice(values),
+        usage,
+    })
 }
 
 /// Returns each buffer with the number of corners in it. Very long lists need
@@ -590,11 +716,7 @@ fn upload_triangles(device: &wgpu::Device, triangles: &[[u32; 3]]) -> Vec<(wgpu:
     triangles
         .chunks(largest)
         .map(|chunk| {
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("triangles"),
-                contents: bytemuck::cast_slice(chunk),
-                usage: wgpu::BufferUsages::INDEX,
-            });
+            let buffer = upload(device, chunk, wgpu::BufferUsages::INDEX);
             (buffer, (chunk.len() * 3) as u32)
         })
         .collect()

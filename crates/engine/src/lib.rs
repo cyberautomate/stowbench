@@ -4,6 +4,7 @@
 //! `docs/architecture.md` for how it fits with the app, and `GLOSSARY.md` for
 //! the words used here.
 
+mod brush;
 mod check;
 mod color;
 mod edit;
@@ -23,12 +24,13 @@ mod stl;
 mod threemf;
 mod tree;
 
+pub use brush::{Dab, Hit, Surfaces};
 pub use check::{CheckError, MeshCheck, MeshProblem, Place, ProblemKind};
 pub use color::{FillArea, PaletteChange, Target};
 pub use edit::{Amount, Command, EditError, History, Piece, estimate_rebuild, simplify_model};
 pub use model::{Bounds, Mesh, Model, Part, Placement, Printer, Slicer};
 pub use open::{FileType, Note, OPENS, OpenError, Opened, open_file, open_file_with};
-pub use paint::{Filament, FilamentNumber, Paint};
+pub use paint::{Filament, FilamentNumber, Paint, PaintBlock};
 pub use progress::{Progress, expect_memory};
 pub use rebuild::Estimate;
 pub use save::{Format, Loss, SaveError, losses, save_copy, save_copy_with};

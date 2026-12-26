@@ -807,7 +807,7 @@ impl Old<'_> {
         let nearest = self.tree.nearest(spot)?;
         let triangle = nearest.triangle as usize;
         if !self.paint.is_divided(triangle) {
-            return self.paint.whole()[triangle];
+            return self.paint.whole(triangle);
         }
         let mut best = (f32::INFINITY, None);
         self.paint

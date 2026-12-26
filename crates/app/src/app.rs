@@ -10,6 +10,7 @@ use eframe::egui::{
 use glam::Vec2;
 use stowbench_engine::{Command, Format, OPENS, Progress};
 
+use crate::brush::Seen;
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
 use crate::leave::{self, Leaving, Next, Step};
@@ -463,7 +464,7 @@ impl StowBench {
         if self.tool == Tool::Paint {
             ui.add_space(16.0);
             ui.add_enabled_ui(!is_opening, |ui| {
-                asked.palette = self.paint.show(ui, model);
+                asked.palette = self.paint.show(ui, model, unit);
             });
         }
         ui.add_space(16.0);
@@ -508,7 +509,11 @@ impl StowBench {
             self.camera.reset();
         }
         ui.add_space(4.0);
-        pairs(ui, "controls", &text::CONTROLS);
+        if self.tool == Tool::Paint && self.paint.has_brush() {
+            pairs(ui, "controls", &text::BRUSH_CONTROLS);
+        } else {
+            pairs(ui, "controls", &text::CONTROLS);
+        }
     }
 
     /// Returns true if the person asked to choose a file.
@@ -537,10 +542,17 @@ impl StowBench {
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Canvas, true, text::VIEW_LABEL)
             });
-            self.move_camera(ui, &response);
-            if self.tool == Tool::Paint {
+            let has_brush = self.has_brush();
+            let is_painting = has_brush && self.use_brush(ui, &response);
+            self.move_camera(ui, &response, has_brush, is_painting);
+            if self.tool == Tool::Paint && !has_brush {
                 self.paint_on_click(ui, &response, asked);
             }
+            // The brush can have changed it.
+            let view = match self.session.model() {
+                Some(model) if is_painting => Arc::clone(&model.view),
+                _ => view,
+            };
             if rect.width() >= 1.0 && rect.height() >= 1.0 {
                 let mark = self.check.mark().filter(|_| has_marks);
                 let to_camera = self.camera.view();
@@ -550,6 +562,11 @@ impl StowBench {
                 ));
                 if has_marks && let Some(model) = self.session.model() {
                     self.check.draw(ui, rect, model, to_screen * to_camera);
+                    if has_brush {
+                        let seen = seen(&self.camera, rect, model);
+                        let brush = self.paint.brush();
+                        brush.draw(ui, &response, &seen, model, to_screen * to_camera);
+                    }
                 }
             }
             if response.has_focus() {
@@ -667,23 +684,41 @@ impl StowBench {
         if !response.clicked_by(PointerButton::Primary) || !self.can_change() {
             return;
         }
-        let rect = response.rect;
-        let spot = (spot - rect.center()) / rect.size() * 2.0;
-        let aspect = rect.width() / rect.height();
-        let (start, direction) = self.camera.line_through(Vec2::new(spot.x, -spot.y), aspect);
-        // The camera looks at a model with its middle at zero.
-        let middle = glam::DVec3::from(model.bounds.center().map(f64::from));
-        let start = start.as_dvec3() + middle;
-        let target =
-            model
-                .model()
-                .first_hit(start.into(), direction.as_dvec3().into(), &model.visible);
+        let seen = seen(&self.camera, response.rect, model);
+        let (start, direction) = seen.line_through(spot);
+        let visible = &model.visible;
+        let model_now = model.model();
+        let target = model_now.first_hit(start.into(), direction.into(), visible);
         if let Some(target) = target {
-            asked.change = self.paint.click(model.model(), target);
+            asked.change = self.paint.click(model_now, target);
         }
     }
 
-    fn move_camera(&mut self, ui: &egui::Ui, response: &egui::Response) {
+    /// True if dragging on the model paints.
+    fn has_brush(&self) -> bool {
+        let has_colors = |model: &OpenModel| !model.model().palette.is_empty();
+        self.tool == Tool::Paint
+            && self.paint.has_brush()
+            && self.can_change()
+            && self.session.model().is_some_and(has_colors)
+    }
+
+    /// Returns true if the mouse is painting.
+    fn use_brush(&mut self, ui: &egui::Ui, response: &egui::Response) -> bool {
+        let Some(model) = self.session.model_mut() else {
+            return false;
+        };
+        let seen = seen(&self.camera, response.rect, model);
+        self.paint.use_brush(ui, response, &seen, model)
+    }
+
+    fn move_camera(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        has_brush: bool,
+        is_painting: bool,
+    ) {
         if response.clicked() || response.drag_started() {
             response.request_focus();
         }
@@ -691,7 +726,12 @@ impl StowBench {
         let drag = response.drag_delta();
         let drag = Vec2::new(drag.x, drag.y);
         let shift = ui.input(|input| input.modifiers.shift);
-        if response.dragged_by(PointerButton::Primary) && !shift {
+        // With a brush, the left button may have no room beside the model.
+        let turns = response.dragged_by(PointerButton::Primary)
+            || (has_brush && response.dragged_by(PointerButton::Secondary));
+        if is_painting {
+            // The mouse is busy.
+        } else if turns && !shift {
             // Dragging the full height of the view is half a turn.
             self.camera.turn(drag / height * std::f32::consts::PI);
         } else if response.dragged() {
@@ -699,7 +739,12 @@ impl StowBench {
         }
         if response.hovered() {
             let (scroll, pinch) =
-                ui.input(|input| (input.smooth_scroll_delta().y, input.zoom_delta()));
+                ui.input(|input| (input.smooth_scroll_delta(), input.zoom_delta()));
+            // With Shift, the wheel counts as scrolling to the side.
+            if has_brush && shift {
+                self.paint.brush().resize(scroll.x + scroll.y);
+            }
+            let scroll = if shift { 0.0 } else { scroll.y };
             self.camera.zoom((scroll * 0.003).exp() * pinch);
         }
         if response.has_focus() {
@@ -773,7 +818,7 @@ impl eframe::App for StowBench {
             model.start_check(move || repaint.request_repaint());
             self.camera = Camera::fitting(radius(model));
             self.resize.start_over();
-            self.paint.start_over();
+            self.paint.forget_model();
             let title = text::window_title(&model.file_name);
             context.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
@@ -879,6 +924,14 @@ impl eframe::App for StowBench {
 
     fn on_exit(&mut self) {
         self.session.finish_saving();
+    }
+}
+
+fn seen<'a>(camera: &'a Camera, rect: egui::Rect, model: &OpenModel) -> Seen<'a> {
+    Seen {
+        camera,
+        rect,
+        middle: model.bounds.center().map(f64::from).into(),
     }
 }
 

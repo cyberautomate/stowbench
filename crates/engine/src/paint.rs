@@ -2,6 +2,7 @@
 
 use std::num::NonZeroU16;
 use std::ops::Range;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -24,10 +25,21 @@ pub type FilamentNumber = NonZeroU16;
 /// A spot without a filament of its own has the filament of its part. A
 /// triangle can be divided into smaller ones that have different filaments.
 /// The mesh itself does not change.
+///
+/// Paint is kept in blocks of triangles. Copies share every block that is the
+/// same, so that a long history of brush strokes needs little memory.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Paint {
+    /// All have [`PaintBlock::SIZE`] triangles, except the last.
+    blocks: Vec<Arc<PaintBlock>>,
+}
+
+/// The paint on some triangles that follow each other.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaintBlock {
     /// For divided triangles, this is `None`.
     whole: Vec<Option<FilamentNumber>>,
+    /// Counted from the start of the block.
     divided: FxHashMap<u32, Divided>,
 }
 
@@ -59,11 +71,14 @@ pub(crate) enum Spot {
 
 type Corners = [[f32; 3]; 3];
 
-impl Paint {
+impl PaintBlock {
+    /// The number of triangles in a block.
+    pub const SIZE: usize = 1 << 14;
+
     /// The filament on a triangle, or `None` if it has none of its own or is
-    /// divided.
-    pub fn whole(&self) -> &[Option<FilamentNumber>] {
-        &self.whole
+    /// divided. Triangles are counted from the start of the block.
+    pub fn whole(&self, triangle: usize) -> Option<FilamentNumber> {
+        self.whole[triangle]
     }
 
     pub fn is_divided(&self, triangle: usize) -> bool {
@@ -84,19 +99,7 @@ impl Paint {
         }
     }
 
-    /// True if no spot has a filament of its own.
-    pub(crate) fn is_bare(&self) -> bool {
-        self.divided.is_empty() && self.whole.iter().all(Option::is_none)
-    }
-
-    pub(crate) fn bare(triangles: usize) -> Self {
-        Self {
-            whole: vec![None; triangles],
-            divided: FxHashMap::default(),
-        }
-    }
-
-    pub(crate) fn set(&mut self, triangle: usize, spot: Spot) {
+    fn set(&mut self, triangle: usize, spot: Spot) {
         let index = triangle as u32;
         self.divided.remove(&index);
         self.whole[triangle] = match spot {
@@ -108,58 +111,130 @@ impl Paint {
         };
     }
 
+    /// Every filament that is used somewhere.
+    fn filaments(&self) -> impl Iterator<Item = FilamentNumber> {
+        let divided = self.divided.values().flat_map(|divided| &divided.0);
+        let inside = divided.filter_map(|step| match step {
+            Step::Covered(filament) => *filament,
+            Step::Split { .. } => None,
+        });
+        self.whole.iter().copied().flatten().chain(inside)
+    }
+}
+
+/// The block that a triangle is in, and its position there.
+fn place(triangle: usize) -> (usize, usize) {
+    (triangle / PaintBlock::SIZE, triangle % PaintBlock::SIZE)
+}
+
+impl Paint {
+    /// The filament on a triangle, or `None` if it has none of its own or is
+    /// divided.
+    pub fn whole(&self, triangle: usize) -> Option<FilamentNumber> {
+        let (block, at) = place(triangle);
+        self.blocks[block].whole(at)
+    }
+
+    pub fn is_divided(&self, triangle: usize) -> bool {
+        let (block, at) = place(triangle);
+        self.blocks[block].is_divided(at)
+    }
+
+    /// See [`PaintBlock::pieces`].
+    pub fn pieces(
+        &self,
+        triangle: usize,
+        corners: Corners,
+        each: impl FnMut(Corners, Option<FilamentNumber>),
+    ) {
+        let (block, at) = place(triangle);
+        self.blocks[block].pieces(at, corners, each);
+    }
+
+    pub fn blocks(&self) -> &[Arc<PaintBlock>] {
+        &self.blocks
+    }
+
+    /// True if no spot has a filament of its own.
+    pub(crate) fn is_bare(&self) -> bool {
+        let mut blocks = self.blocks.iter();
+        blocks.all(|block| block.divided.is_empty() && block.whole.iter().all(Option::is_none))
+    }
+
+    pub(crate) fn bare(triangles: usize) -> Self {
+        let block = |triangles| {
+            Arc::new(PaintBlock {
+                whole: vec![None; triangles],
+                divided: FxHashMap::default(),
+            })
+        };
+        let (full, rest) = place(triangles);
+        let mut blocks = vec![block(PaintBlock::SIZE); full];
+        if rest > 0 {
+            blocks.push(block(rest));
+        }
+        Self { blocks }
+    }
+
+    pub(crate) fn set(&mut self, triangle: usize, spot: Spot) {
+        let (block, at) = place(triangle);
+        Arc::make_mut(&mut self.blocks[block]).set(at, spot);
+    }
+
     /// The paint on some of the triangles.
     pub(crate) fn part_of(&self, range: Range<usize>) -> Self {
-        let first = range.start as u32;
-        Self {
-            divided: self
-                .divided
-                .iter()
-                .filter(|(index, _)| range.contains(&(**index as usize)))
-                .map(|(index, divided)| (index - first, divided.clone()))
-                .collect(),
-            whole: self.whole[range].to_vec(),
+        let mut part = Self::default();
+        for triangle in range {
+            part.push_spot(self.spot(triangle));
         }
+        part
     }
 
     /// The paint on the triangles that are marked as true.
     pub(crate) fn kept(&self, keep: &[bool]) -> Self {
-        let mut next = 0;
         let mut kept = Self::default();
-        for (index, &is_kept) in keep.iter().enumerate() {
-            if !is_kept {
-                continue;
+        for (triangle, &is_kept) in keep.iter().enumerate() {
+            if is_kept {
+                kept.push_spot(self.spot(triangle));
             }
-            kept.whole.push(self.whole[index]);
-            if let Some(divided) = self.divided.get(&(index as u32)) {
-                kept.divided.insert(next, divided.clone());
-            }
-            next += 1;
         }
         kept
     }
 
     /// Adds the paint on one more triangle.
     pub(crate) fn push(&mut self, filament: Option<FilamentNumber>) {
-        self.whole.push(filament);
+        self.push_spot(Spot::Whole(filament));
+    }
+
+    fn push_spot(&mut self, spot: Spot) {
+        let is_full = |block: &Arc<PaintBlock>| block.whole.len() == PaintBlock::SIZE;
+        if self.blocks.last().is_none_or(is_full) {
+            self.blocks.push(Arc::default());
+        }
+        if let Some(block) = self.blocks.last_mut() {
+            let block = Arc::make_mut(block);
+            block.whole.push(None);
+            block.set(block.whole.len() - 1, spot);
+        }
     }
 
     pub(crate) fn spot(&self, triangle: usize) -> Spot {
-        match self.divided.get(&(triangle as u32)) {
-            None => Spot::Whole(self.whole[triangle]),
+        let (block, at) = place(triangle);
+        let block = &self.blocks[block];
+        match block.divided.get(&(at as u32)) {
+            None => Spot::Whole(block.whole[at]),
             Some(divided) => Spot::Divided(divided.clone()),
         }
     }
 
     /// True if any triangle is divided.
     pub(crate) fn has_divided(&self) -> bool {
-        !self.divided.is_empty()
+        self.blocks.iter().any(|block| !block.divided.is_empty())
     }
 
     pub(crate) fn uses(&self, number: FilamentNumber) -> bool {
-        let mut divided = self.divided.values().flat_map(|divided| &divided.0);
-        self.whole.contains(&Some(number))
-            || divided.any(|&step| step == Step::Covered(Some(number)))
+        let mut blocks = self.blocks.iter();
+        blocks.any(|block| block.filaments().any(|used| used == number))
     }
 
     /// The same paint with other filaments.
@@ -167,20 +242,30 @@ impl Paint {
         &self,
         new: impl Fn(FilamentNumber) -> Option<FilamentNumber>,
     ) -> Self {
-        let mut all = Self {
-            whole: self.whole.iter().map(|old| old.and_then(&new)).collect(),
-            divided: FxHashMap::default(),
-        };
-        for (&triangle, divided) in &self.divided {
-            let spot = divided.with_filaments(|_, old| old.and_then(&new));
-            all.set(triangle as usize, spot);
+        let blocks = self.blocks.iter().map(|old| {
+            if old.filaments().all(|number| new(number) == Some(number)) {
+                return Arc::clone(old);
+            }
+            let mut block = PaintBlock {
+                whole: old.whole.iter().map(|old| old.and_then(&new)).collect(),
+                divided: FxHashMap::default(),
+            };
+            for (&triangle, divided) in &old.divided {
+                let spot = divided.with_filaments(|_, old| old.and_then(&new));
+                block.set(triangle as usize, spot);
+            }
+            Arc::new(block)
+        });
+        Self {
+            blocks: blocks.collect(),
         }
-        all
     }
 
     /// True if every spot has this filament.
     pub(crate) fn is_all(&self, filament: FilamentNumber) -> bool {
-        self.divided.is_empty() && self.whole.iter().all(|&own| own == Some(filament))
+        self.blocks.iter().all(|block| {
+            block.divided.is_empty() && block.whole.iter().all(|&own| own == Some(filament))
+        })
     }
 
     /// Finds the piece of a triangle at a spot, and the filament on it. The
@@ -217,7 +302,8 @@ impl Paint {
         triangle: usize,
         is_wanted: impl Fn(Option<FilamentNumber>) -> bool,
     ) -> Outline {
-        self.divided[&(triangle as u32)].outline(is_wanted)
+        let (block, at) = place(triangle);
+        self.blocks[block].divided[&(at as u32)].outline(is_wanted)
     }
 
     /// The same paint, with a filament on the triangles that are marked, and
@@ -229,13 +315,20 @@ impl Paint {
         filament: FilamentNumber,
     ) -> Self {
         let mut new = self.clone();
-        for (spot, &is_marked) in new.whole.iter_mut().zip(whole) {
-            if is_marked {
-                *spot = Some(filament);
+        for (block, marks) in new.blocks.iter_mut().zip(whole.chunks(PaintBlock::SIZE)) {
+            if marks.contains(&true) {
+                let block = Arc::make_mut(block);
+                for (spot, &is_marked) in block.whole.iter_mut().zip(marks) {
+                    if is_marked {
+                        *spot = Some(filament);
+                    }
+                }
             }
         }
         for (&triangle, outline) in divided {
-            let spot = self.divided[&triangle].with_filaments(|piece, old| {
+            let (block, at) = place(triangle as usize);
+            let old = &self.blocks[block].divided[&(at as u32)];
+            let spot = old.with_filaments(|piece, old| {
                 let area = outline.area_of(piece);
                 let is_reached = area.is_some_and(|area| outline.reached[area as usize]);
                 if is_reached { Some(filament) } else { old }
@@ -247,12 +340,7 @@ impl Paint {
 
     /// The highest filament number in use.
     pub(crate) fn highest(&self) -> Option<FilamentNumber> {
-        let divided = self.divided.values().flat_map(|divided| &divided.0);
-        let inside = divided.filter_map(|step| match step {
-            Step::Covered(filament) => *filament,
-            Step::Split { .. } => None,
-        });
-        self.whole.iter().copied().flatten().chain(inside).max()
+        self.blocks.iter().flat_map(|block| block.filaments()).max()
     }
 }
 
@@ -393,21 +481,8 @@ impl Divided {
                 // The last piece comes first in the list, and `pop` takes the
                 // last one too.
                 Step::Split { sides, first } => {
-                    let [a, b, c] = [0, 1, 2].map(|i| corners[(usize::from(first) + i) % 3]);
-                    match sides {
-                        1 => {
-                            let bc = middle(b, c);
-                            waiting.extend([[a, b, bc], [bc, c, a]]);
-                        }
-                        2 => {
-                            let (ab, ca) = (middle(a, b), middle(c, a));
-                            waiting.extend([[a, ab, ca], [ab, b, ca], [b, c, ca]]);
-                        }
-                        _ => {
-                            let (ab, bc, ca) = (middle(a, b), middle(b, c), middle(c, a));
-                            waiting.extend([[a, ab, ca], [ab, b, bc], [bc, c, ca], [ab, bc, ca]]);
-                        }
-                    }
+                    let (pieces, count) = split(corners, sides, first, middle);
+                    waiting.extend(&pieces[..count]);
                 }
             }
         }
@@ -616,17 +691,7 @@ impl Outline {
 impl Divided {
     /// See [`Spot::turned_around`].
     fn turned_around(&self) -> Self {
-        // How many steps each triangle takes, with everything inside it
-        let mut lengths = vec![1; self.0.len()];
-        for at in (0..self.0.len()).rev() {
-            if let Step::Split { sides, .. } = self.0[at] {
-                for _ in 0..=sides {
-                    let next = at + lengths[at];
-                    lengths[at] += lengths[next];
-                }
-            }
-        }
-
+        let lengths = lengths(&self.0);
         enum Task {
             Add(Step),
             /// A triangle in the old list. The numbers say which of its old
@@ -695,6 +760,195 @@ impl Divided {
         }
         Self(steps.into())
     }
+}
+
+/// How many steps each triangle takes, with everything inside it.
+fn lengths(steps: &[Step]) -> Vec<usize> {
+    let mut lengths = vec![1; steps.len()];
+    for at in (0..steps.len()).rev() {
+        if let Step::Split { sides, .. } = steps[at] {
+            for _ in 0..=sides {
+                let next = at + lengths[at];
+                lengths[at] += lengths[next];
+            }
+        }
+    }
+    lengths
+}
+
+/// The pieces of a triangle that is split, in the order of
+/// `docs/file-formats.md`, and how many there are.
+fn split<P: Copy>(
+    corners: [P; 3],
+    sides: u8,
+    first: u8,
+    middle: impl Fn(P, P) -> P,
+) -> ([[P; 3]; 4], usize) {
+    let [a, b, c] = [0, 1, 2].map(|i| corners[(usize::from(first) + i) % 3]);
+    let (ab, bc, ca) = (middle(a, b), middle(b, c), middle(c, a));
+    let pieces = match sides {
+        1 => [[a, b, bc], [bc, c, a], corners, corners],
+        2 => [[a, ab, ca], [ab, b, ca], [b, c, ca], corners],
+        _ => [[a, ab, ca], [ab, b, bc], [bc, c, ca], [ab, bc, ca]],
+    };
+    (pieces, usize::from(sides) + 1)
+}
+
+/// How much of a triangle something covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cover {
+    Nothing,
+    Partly,
+    All,
+}
+
+/// Something that paints, such as a brush.
+pub(crate) trait Shape {
+    fn cover(&self, corners: &[[f64; 3]; 3]) -> Cover;
+    fn has(&self, spot: [f64; 3]) -> bool;
+}
+
+impl Spot {
+    /// Paints with a shape. Triangles at its edge are divided until no side is
+    /// longer than `finest`. `own` is the filament of spots that have none.
+    /// Returns `None` if nothing changes.
+    pub(crate) fn painted(
+        &self,
+        corners: [[f64; 3]; 3],
+        shape: &impl Shape,
+        filament: FilamentNumber,
+        own: Option<FilamentNumber>,
+        finest: f64,
+    ) -> Option<Self> {
+        #[derive(Clone, Copy)]
+        enum Source {
+            /// A triangle in the old list.
+            Old(usize),
+            /// A piece that is new.
+            New(Option<FilamentNumber>),
+        }
+        let whole;
+        let old: &[Step] = match self {
+            Self::Whole(filament) => {
+                whole = [Step::Covered(*filament)];
+                &whole
+            }
+            Self::Divided(divided) => &divided.0,
+        };
+        let lengths = lengths(old);
+        let has_it = |old: Option<FilamentNumber>| old.or(own) == Some(filament);
+        // Nothing is needed where the part has this filament already. That way
+        // painted spots can become whole again.
+        let new = (own != Some(filament)).then_some(filament);
+        let mut is_changed = false;
+        let mut steps = Vec::with_capacity(old.len());
+        let mut waiting = vec![(Source::Old(0), corners)];
+        while let Some((source, corners)) = waiting.pop() {
+            let step = match source {
+                Source::Old(at) => old[at],
+                Source::New(filament) => Step::Covered(filament),
+            };
+            if matches!(step, Step::Covered(old) if has_it(old)) {
+                steps.push(step);
+                continue;
+            }
+            match (shape.cover(&corners), step, source) {
+                (Cover::Nothing, _, Source::Old(at)) => {
+                    steps.extend_from_slice(&old[at..at + lengths[at]]);
+                }
+                (Cover::Nothing, _, Source::New(_)) => steps.push(step),
+                (Cover::All, ..) => {
+                    steps.push(Step::Covered(new));
+                    is_changed = true;
+                }
+                (Cover::Partly, Step::Split { sides, first }, Source::Old(at)) => {
+                    steps.push(step);
+                    let (pieces, count) = split(corners, sides, first, middle_f64);
+                    let mut next = at + 1;
+                    let start = waiting.len();
+                    for piece in pieces[..count].iter().rev() {
+                        waiting.push((Source::Old(next), *piece));
+                        next += lengths[next];
+                    }
+                    // The last piece is listed first, so it has to be on top.
+                    waiting[start..].reverse();
+                }
+                (Cover::Partly, ..) => {
+                    let Step::Covered(before) = step else {
+                        continue;
+                    };
+                    let Some((sides, first)) = long_sides(&corners, finest) else {
+                        let center = [0, 1, 2]
+                            .map(|axis| corners.iter().map(|c| c[axis]).sum::<f64>() / 3.0);
+                        let is_painted = shape.has(center);
+                        is_changed |= is_painted;
+                        let now = if is_painted { new } else { before };
+                        steps.push(Step::Covered(now));
+                        continue;
+                    };
+                    steps.push(Step::Split { sides, first });
+                    let (pieces, count) = split(corners, sides, first, middle_f64);
+                    let pieces = pieces[..count].iter();
+                    waiting.extend(pieces.map(|piece| (Source::New(before), *piece)));
+                }
+            }
+        }
+        is_changed.then(|| match joined(&steps)[..] {
+            [Step::Covered(filament)] => Self::Whole(filament),
+            ref steps => Self::Divided(Divided(steps.into())),
+        })
+    }
+}
+
+/// Says how to split a triangle so that its long sides get shorter, as in
+/// [`Step::Split`]. Returns `None` if no side is longer than `finest`.
+fn long_sides(corners: &[[f64; 3]; 3], finest: f64) -> Option<(u8, u8)> {
+    let is_long = [0, 1, 2].map(|side| {
+        let (a, b) = (corners[side], corners[(side + 1) % 3]);
+        let square: f64 = (0..3).map(|axis| (b[axis] - a[axis]).powi(2)).sum();
+        square > finest * finest
+    });
+    let sides = is_long.iter().filter(|&&is_long| is_long).count() as u8;
+    // The side that differs from the others is opposite the first corner.
+    let other = match sides {
+        0 => return None,
+        1 => is_long.iter().position(|&is_long| is_long),
+        2 => is_long.iter().position(|&is_long| !is_long),
+        _ => Some(1),
+    };
+    Some((sides, (other.unwrap_or_default() as u8 + 2) % 3))
+}
+
+/// The same paint, but triangles whose pieces all have the same filament are
+/// whole again.
+fn joined(steps: &[Step]) -> Vec<Step> {
+    // Going backward, all pieces of a triangle are known before the triangle
+    // itself. Each entry is where a piece starts in the new list, which is
+    // backward too, and the step if it is whole.
+    let mut known: Vec<(usize, Option<Step>)> = Vec::new();
+    let mut new = Vec::with_capacity(steps.len());
+    for &step in steps.iter().rev() {
+        let Step::Split { sides, .. } = step else {
+            known.push((new.len(), Some(step)));
+            new.push(step);
+            continue;
+        };
+        let pieces = known.split_off(known.len() - usize::from(sides) - 1);
+        let (start, first) = pieces[0];
+        if first.is_some() && pieces.iter().all(|(_, piece)| *piece == first) {
+            new.truncate(start + 1);
+            known.push((start, first));
+        } else {
+            new.push(step);
+            known.push((start, None));
+        }
+    }
+    new.reverse();
+    new
+}
+
+fn middle_f64(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|axis| (a[axis] + b[axis]) / 2.0)
 }
 
 /// Gives the same answer whichever way round, so that pieces on both sides of
