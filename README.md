@@ -40,6 +40,7 @@ To run the tests, use `cargo test`.
 
 | Read this | To learn |
 |---|---|
+| [User guide](docs/guide/README.md) | How to use each tool, a worked example, and what every message means. Also inside the app: Guide, or F1 |
 | [Product overview](docs/product-overview.md) | Who StowBench is for, what it promises and what comes when |
 | [How the tools work](docs/how-the-tools-work.md) | What each tool does, step by step, in plain language |
 | [File formats](docs/file-formats.md) | What STL, OBJ and 3MF can hold, and what is kept when saving |

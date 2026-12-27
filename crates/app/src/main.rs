@@ -12,6 +12,7 @@ mod connect;
 mod crash;
 mod cut;
 mod fit;
+mod guide;
 mod leave;
 mod paint;
 mod rebuild;

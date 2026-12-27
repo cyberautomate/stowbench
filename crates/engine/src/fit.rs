@@ -505,6 +505,9 @@ pub(crate) fn fit(
             }
         }
     }
+    // A 3MF stores the parts group by group, so they are kept in that order,
+    // and a saved copy has its parts in the same order as the model.
+    new.parts.sort_by_key(|part| part.group);
     Ok((new, report))
 }
 
