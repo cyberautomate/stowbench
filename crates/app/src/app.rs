@@ -8,7 +8,7 @@ use eframe::egui::{
     self, Align2, Key, KeyboardShortcut, Modifiers, PointerButton, RichText, Sense,
 };
 use glam::Vec2;
-use stowbench_engine::{Command, Format, OPENS, Progress};
+use stowbench_engine::{Command, Format, OPENS, Progress, is_painted};
 
 use crate::brush::Seen;
 use crate::camera::Camera;
@@ -24,6 +24,7 @@ use crate::session::{CheckState, MOST_SMOOTH_TRIANGLES, OpenModel, Session};
 use crate::settings::{Settings, Unit};
 use crate::simplify::SimplifyTool;
 use crate::speed::{Now, SpeedTest};
+use crate::split::{SplitAsk, SplitTool};
 use crate::{about, crash, text, viewport};
 
 const OPEN_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -45,6 +46,7 @@ enum Tool {
     Simplify,
     Paint,
     Cut,
+    Split,
 }
 
 pub struct StowBench {
@@ -56,6 +58,7 @@ pub struct StowBench {
     simplify: SimplifyTool,
     paint: PaintTool,
     cut: CutTool,
+    split: SplitTool,
     /// The part whose name can be changed in the list of parts.
     chosen_part: Option<usize>,
     /// What is in the name box while the person types there.
@@ -115,6 +118,7 @@ impl StowBench {
             simplify: SimplifyTool::default(),
             paint: PaintTool::default(),
             cut: CutTool::default(),
+            split: SplitTool::default(),
             chosen_part: None,
             part_name: None,
             check: CheckPanel::default(),
@@ -321,6 +325,7 @@ impl StowBench {
             (Tool::Simplify, text::TOOL_SIMPLIFY),
             (Tool::Paint, text::TOOL_PAINT),
             (Tool::Cut, text::TOOL_CUT),
+            (Tool::Split, text::TOOL_SPLIT),
         ] {
             ui.selectable_value(&mut self.tool, tool, name);
         }
@@ -488,6 +493,14 @@ impl StowBench {
                 None => {}
             });
         }
+        if self.tool == Tool::Split {
+            ui.add_space(16.0);
+            ui.add_enabled_ui(!is_opening, |ui| match self.split.show(ui, model, unit) {
+                Some(SplitAsk::Split(command)) => asked.change = Some(command),
+                Some(SplitAsk::Repair) => self.tool = Tool::Repair,
+                None => {}
+            });
+        }
         ui.add_space(16.0);
         if self.check.show(ui, model, &mut self.camera) {
             let context = ui.ctx().clone();
@@ -584,6 +597,9 @@ impl StowBench {
             }
             if self.tool == Tool::Paint && !has_brush && !has_preview {
                 self.paint_on_click(ui, &response, asked);
+            }
+            if self.tool == Tool::Split {
+                self.split_on_click(ui, &response, asked);
             }
             // The brush or the preview can have changed it.
             let view = match self.session.model() {
@@ -735,6 +751,34 @@ impl StowBench {
         let target = model_now.first_hit(start.into(), direction.into(), visible);
         if let Some(target) = target {
             asked.change = self.paint.click(model_now, target);
+        }
+    }
+
+    /// Splits off the color area that was clicked.
+    fn split_on_click(&self, ui: &egui::Ui, response: &egui::Response, asked: &mut Asked) {
+        let Some(model) = self.session.model() else {
+            return;
+        };
+        if model.model().palette.is_empty() || model.changing().is_some() {
+            return;
+        }
+        if response.hovered() && !response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        let Some(spot) = response.interact_pointer_pos() else {
+            return;
+        };
+        if !response.clicked_by(PointerButton::Primary) || !self.can_change() {
+            return;
+        }
+        let seen = seen(&self.camera, response.rect, model);
+        let (start, direction) = seen.line_through(spot);
+        let model_now = model.model();
+        let target = model_now.first_hit(start.into(), direction.into(), &model.visible);
+        if let Some(target) = target
+            && is_painted(&model_now.parts[target.part])
+        {
+            asked.change = Some(self.split.click(target));
         }
     }
 

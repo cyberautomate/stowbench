@@ -316,16 +316,34 @@ Later tools build on the cut: connectors put pegs in the cut faces of two partne
 
 ## Split by color
 
-*Tickets: [prototype](https://github.com/cyberautomate/stowbench/issues/27), [split by color](https://github.com/cyberautomate/stowbench/issues/28)*
+*Tickets: [prototype](https://github.com/cyberautomate/stowbench/issues/27), [split by color](https://github.com/cyberautomate/stowbench/issues/28), [the decision](https://github.com/cyberautomate/stowbench/issues/7)*
 
-**What you do:** click a color area, or split every color at once. You get one closed part per color to print separately and assemble. A printer that uses one color at a time can make a multicolor model this way.
+**What you do:** choose **Split by color**. Click a color area on the model to split off only that area, or press **Split every color**. Every part that is shown and painted is split. You get one closed part per color to print separately and put together. A printer that uses one color at a time can make a multicolor model this way. The split is one step that **Undo** takes back.
 
-**What happens:** this is the hardest tool in the first release. Color is only on the skin, so nothing in the file says how deep it goes. StowBench has to invent the hidden face between two parts. Two methods are being considered:
+**What happens:** color is only on the skin, so nothing in the file says how deep it goes. StowBench has to invent the hidden face between two parts. There are two ways, and you choose under **Inside**:
 
-- **Through cut:** a smooth face is stretched across the outline of the color, a bit like a soap film across a wire loop. It divides the model into solid parts. This suits large areas such as a hat.
-- **Inlay:** the color is cut to a depth you set, and fits into a pocket. This suits logos, eyes and stripes.
+- **Through cut** (the default): a smooth face is stretched across the edge of the color, a bit like a soap film across a wire loop. Every color becomes solid. This suits hats, raised letters, and a color on the end of a part.
+- **Inlay**, with a depth you set (1 mm to start): the colored skin is copied inwards by the depth, and walls join the copy to the edge. The color becomes a piece of even thickness that drops into a pocket in the rest. This suits colors on flat or hollow surfaces, such as a deck or the inside of a cup.
 
-**Decided:** the through cut is the default, and the inlay is an option with a depth you set. StowBench suggests the inlay when a through cut would hide most of a color inside the model, as with a stripe round a ball. The inlay's shell is built from a grid of small cubes, so it can't fold over itself. *([The decision](https://github.com/cyberautomate/stowbench/issues/7), and [the prototype](research/color-split-prototype.md) that tried both on five difficult models)*
+Where one way can't close an area, StowBench tries the other. A through cut across a flat painted floor would be as thin as paper, so that area gets an inlay. An inlay deeper than the part would come out of the other side, so that area gets a through cut. An area that neither way can close keeps its paint on the main part, and the panel says so in orange. Try the other way, a smaller depth, or merging small patches.
+
+**Before you split:** StowBench looks at the model in the background.
+
+- **Patches too small to print.** A patch smaller than 1 mm² is about two lines of a 0.4 mm nozzle wide, so it would print as a blob. The panel says how many there are. **Give them the color around them first** (on unless you turn it off) gives each one the color it shares the longest edge with, before the split.
+- **Colors that a through cut would hide.** For a band or stripe round a part, a through cut makes a thick disc right through the middle, so most of that filament is hidden inside. StowBench points out such colors and offers **Use an inlay**. It finds them by comparing the face across each color's edges with the color itself: a face larger by half again means the color would be mostly hidden.
+
+**What you get:** in **Split every color**, the color that covers most stays as the main part and keeps the part's name. Each other color comes off as one part named after the part and the filament, such as "Benchy filament 2 (PLA Red)". Smaller colors come off first, so a small detail is cut from the whole model. All areas of one color come off together, so the loops round a ring can share one face. A color made of separate areas, such as a deck and a roof, is one part with separate pieces, which the mesh check lists as loose pieces. The main part stays painted where an area couldn't be split. A model with holes is not split: repair it first.
+
+**How it works:**
+
+1. The paint pieces of each triangle become real triangles, welded where their corners meet. Where two triangles are divided differently, the corners of one lie on the side of the other, so those sides are divided too until the surface is closed.
+2. The triangles are grouped into areas of one color by flood fill, and small patches are merged.
+3. For each area, the loops along its edge are found by turning round each corner through the area.
+4. **Through cut:** loops that lie nearly flat in one plane, one inside another, share one face with holes. Each face is laid flat, filled with triangles (the `spade` library's constrained triangulation, with points on a grid inside), and then only the height above the flat layout is smoothed, so the triangles can't fold over each other.
+5. **Inlay:** an area that faces mostly one way is copied along that way, so the copy can't fold. An area that faces many ways is copied along the way the surface faces at each point, with a mitre at corners.
+6. The new piece is checked before it is kept. It must have a volume, not be thinner on average than 0.05 mm, leave a volume behind, and its new faces must not cross the rest of the model or each other. Crossings right beside the edge of the color, within twice the length of its sides, are allowed, because a jagged painted edge bends there by less than a piece of paint.
+
+**Not yet done:** the decision was to build the inlay's shell from a grid of small cubes, as Rebuild does, so that it can never fold. This first version copies the surface instead, which is exact and fast but can fold on a jagged edge that wraps round sharp corners or bumps. Such an inlay is turned down by the check, and the through cut is used instead. A band painted round a straight wall, such as a vase, can have an edge that steps straight up the wall, which a through cut can't lay flat yet. That area keeps its paint. *([Follow-up](https://github.com/cyberautomate/stowbench/issues/54))*
 
 ## Connectors
 

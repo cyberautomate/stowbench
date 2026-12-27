@@ -489,6 +489,9 @@ impl OpenModel {
             if let Command::Cut { parts, .. } = &changing.command {
                 self.visible = visible_after_cut(self.model(), &model, parts, &self.visible);
             }
+            if let Command::Split { .. } = &changing.command {
+                self.visible = visible_after_split(self.model(), &model, &self.visible);
+            }
             if !can_be_nothing || !is_same(self.model(), &model) {
                 self.history.put(changing.command.clone(), model);
             }
@@ -614,6 +617,34 @@ impl OpenModel {
         self.view = Arc::new(ViewModel::new(model, self.bounds, Some(&self.view)));
         self.visible.resize(model.parts.len(), true);
     }
+}
+
+/// Which parts are shown after a split. A part that was split became several,
+/// one after the other, which are shown as it was.
+fn visible_after_split(old: &Model, new: &Model, visible: &[bool]) -> Vec<bool> {
+    let mut shown = Vec::with_capacity(new.parts.len());
+    let mut next = 0;
+    for (index, part) in old.parts.iter().enumerate() {
+        let is_visible = visible.get(index) != Some(&false);
+        let Some(first) = new.parts.get(next) else {
+            break;
+        };
+        shown.push(is_visible);
+        next += 1;
+        if Arc::ptr_eq(&first.mesh, &part.mesh) {
+            continue;
+        }
+        // The new parts go on until the next old one, which is unchanged.
+        let following = old.parts.get(index + 1);
+        while let Some(new_part) = new.parts.get(next) {
+            if following.is_some_and(|following| Arc::ptr_eq(&following.mesh, &new_part.mesh)) {
+                break;
+            }
+            shown.push(is_visible);
+            next += 1;
+        }
+    }
+    shown
 }
 
 /// Which parts are shown after a cut. Each part that was cut became two, which
@@ -957,7 +988,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
 mod tests {
     use super::*;
     use std::fs;
-    use stowbench_engine::{Band, Filament, FilamentNumber, FillArea, Plane, Target};
+    use stowbench_engine::{Band, Filament, FilamentNumber, FillArea, Mesh, Part, Plane, Target};
 
     const TRIANGLE: &str = "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 4 0 0\nvertex 0 3 0\nendloop\nendfacet\nendsolid a\n";
 
@@ -1507,6 +1538,28 @@ mod tests {
         session.save(target.clone(), Format::Stl, true, None, || {});
         session.finish_saving();
         assert_eq!(fs::read(target).unwrap().len(), 134);
+    }
+
+    #[test]
+    fn the_parts_of_a_split_part_are_shown_as_it_was() {
+        let ring = Model::ring(1_000);
+        let part = |mesh: &Arc<Mesh>| Part {
+            mesh: Arc::clone(mesh),
+            ..ring.parts[0].clone()
+        };
+        let mesh = |_| Arc::new((*ring.parts[0].mesh).clone());
+        let [a, b, c, a1, a2, c1, c2, c3] = [0; 8].map(mesh);
+        let old = Model {
+            parts: vec![part(&a), part(&b), part(&c)],
+            ..ring.clone()
+        };
+        // The first and last were split, the middle one was not.
+        let new = Model {
+            parts: [&a1, &a2, &b, &c1, &c2, &c3].map(part).to_vec(),
+            ..ring.clone()
+        };
+        let shown = visible_after_split(&old, &new, &[false, true, true]);
+        assert_eq!(shown, [false, false, true, true, true, true]);
     }
 
     #[test]

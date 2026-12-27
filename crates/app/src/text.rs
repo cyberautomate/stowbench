@@ -16,6 +16,25 @@ pub const TOOL_REBUILD: &str = "Rebuild";
 pub const TOOL_SIMPLIFY: &str = "Simplify";
 pub const TOOL_PAINT: &str = "Paint";
 pub const TOOL_CUT: &str = "Cut";
+pub const TOOL_SPLIT: &str = "Split by color";
+pub const SPLIT_ABOUT: &str = "Turns each color into a closed part of its own, to print one color at a time and put the parts together. Click a color on the model to split off only that area.";
+pub const SPLIT_ONE_COLOR: &str = "Every part shown has one color, so there is nothing to split. Paint the model first, or open a painted 3MF file.";
+pub const SPLIT_REPAIR_FIRST: &str =
+    "The model has holes or other problems, so its colors can't be closed. Repair it first.";
+pub const SPLIT_INSIDE: &str = "Inside";
+pub const SPLIT_THROUGH: &str = "Through cut";
+pub const SPLIT_THROUGH_HINT: &str = "A smooth face across the edge of each color, so every color is solid. Best for hats, raised letters and stripes.";
+pub const SPLIT_INLAY: &str = "Inlay";
+pub const SPLIT_INLAY_HINT: &str = "Each color becomes a piece of even thickness that drops into a pocket. Best for colors on flat or hollow surfaces.";
+pub const SPLIT_DEPTH: &str = "Inlay depth";
+pub const SPLIT_OTHER_WAY: &str = "Where one way can't close an area, the other is used. An area that can't be split either way keeps its paint on the main part.";
+pub const SPLIT_LOOKING: &str = "Looking for patches too small to print…";
+pub const SPLIT_NO_SMALL: &str = "No patches are too small to print.";
+pub const SPLIT_MERGE: &str = "Give them the color around them first";
+pub const SPLIT_ALL: &str = "Split every color";
+pub const SPLIT_USE_INLAY: &str = "Use an inlay";
+pub const SPLIT_HIDDEN: &str = "Hidden parts are not split.";
+pub const SPLIT_LEFT: &str = "Some areas couldn't be split, so they are still painted on a part. Try the other way, a smaller depth, or merge small patches.";
 pub const CUT_ABOUT: &str =
     "Place the see-through plane, and cut the parts that are shown into two closed parts.";
 pub const CUT_REPAIR_FIRST: &str =
@@ -404,6 +423,36 @@ pub fn crash_report(path: &std::path::Path) -> String {
     )
 }
 
+/// Says which colors a through cut would hide inside their part.
+pub fn split_hidden(names: &[String]) -> String {
+    let (names, verb) = match names {
+        [one] => (one.clone(), "is"),
+        [first @ .., last] => (format!("{} and {last}", first.join(", ")), "are"),
+        [] => (String::new(), "is"),
+    };
+    format!(
+        "{names} {verb} on a band or stripe. A through cut would make a thick part that is mostly hidden inside, which wastes filament. An inlay may suit it better. Where an inlay can't be made, the through cut is used."
+    )
+}
+
+/// Says how many patches are too small to print.
+pub fn small_patches(count: usize, smallest: f64, below: f64) -> String {
+    let patches = if count == 1 {
+        "patch is"
+    } else {
+        "patches are"
+    };
+    let smallest = if smallest < 0.01 {
+        "less than 0.01 mm²".to_owned()
+    } else {
+        format!("{smallest:.2} mm²")
+    };
+    format!(
+        "{} {patches} smaller than {below} mm², which is too small to print well. The smallest is {smallest}.",
+        self::count(count)
+    )
+}
+
 /// The name of a change, after "Undo" or "Redo".
 pub fn change(command: &Command) -> &'static str {
     match command {
@@ -415,6 +464,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Brush(_) => "brush stroke",
         Command::Band(_) => "height band",
         Command::Cut { .. } => "cut",
+        Command::Split { .. } => "split by color",
         Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
@@ -433,6 +483,7 @@ pub fn running(command: &Command) -> &'static str {
             "Painting…"
         }
         Command::Cut { .. } => "Cutting…",
+        Command::Split { .. } => "Splitting by color…",
         Command::Rename { .. } => "Renaming…",
     }
 }
