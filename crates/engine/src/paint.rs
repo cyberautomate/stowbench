@@ -206,7 +206,7 @@ impl Paint {
         self.push_spot(Spot::Whole(filament));
     }
 
-    fn push_spot(&mut self, spot: Spot) {
+    pub(crate) fn push_spot(&mut self, spot: Spot) {
         let is_full = |block: &Arc<PaintBlock>| block.whole.len() == PaintBlock::SIZE;
         if self.blocks.last().is_none_or(is_full) {
             self.blocks.push(Arc::default());
@@ -467,6 +467,20 @@ impl Spot {
 
 /// More than any printer has. A higher number is a sign of damage.
 pub(crate) const MOST_FILAMENTS: u16 = 1000;
+
+impl Spot {
+    /// Calls `each` with every piece and the filament on it.
+    pub(crate) fn pieces(
+        &self,
+        corners: Corners,
+        mut each: impl FnMut(Corners, Option<FilamentNumber>),
+    ) {
+        match self {
+            Self::Whole(filament) => each(corners, *filament),
+            Self::Divided(divided) => divided.pieces(corners, each),
+        }
+    }
+}
 
 impl Divided {
     fn pieces(&self, corners: Corners, mut each: impl FnMut(Corners, Option<FilamentNumber>)) {

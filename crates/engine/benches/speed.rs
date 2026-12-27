@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use stowbench_engine::{
     Amount, Band, Command, Dab, Filament, FilamentNumber, FillArea, Format, History, MeshCheck,
-    Model, PaletteChange, Progress, Slicer, Surfaces, fill_area, open_file, save_copy,
+    Model, PaletteChange, Plane, Progress, Slicer, Surfaces, fill_area, open_file, save_copy,
 };
 
 /// Opening must stay under this many seconds.
@@ -254,6 +254,17 @@ fn main() {
         filament: FilamentNumber::new(2).unwrap(),
     });
     results.measure("Paint a band", || drop(band.run(&colored).unwrap()));
+    let middle = colored.bounds().unwrap().center().map(f64::from);
+    let cut = Command::Cut {
+        plane: Plane {
+            point: middle,
+            normal: [0.3, 0.0, 1.0],
+        },
+        parts: vec![0],
+    };
+    results.measure("Cut a painted model in two", || {
+        drop(cut.run(&colored).unwrap())
+    });
     drop((surfaces, colored));
     results.most_seconds = MOST_SECONDS_TO_SIMPLIFY;
     let simplify = Command::Simplify(Amount::Share(0.5));

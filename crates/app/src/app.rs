@@ -13,6 +13,7 @@ use stowbench_engine::{Command, Format, OPENS, Progress};
 use crate::brush::Seen;
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
+use crate::cut::{CutAsk, CutTool};
 use crate::leave::{self, Leaving, Next, Step};
 use crate::paint::{PaintTool, PaletteStep, swatch};
 use crate::rebuild::RebuildTool;
@@ -43,6 +44,7 @@ enum Tool {
     Rebuild,
     Simplify,
     Paint,
+    Cut,
 }
 
 pub struct StowBench {
@@ -53,6 +55,11 @@ pub struct StowBench {
     rebuild: RebuildTool,
     simplify: SimplifyTool,
     paint: PaintTool,
+    cut: CutTool,
+    /// The part whose name can be changed in the list of parts.
+    chosen_part: Option<usize>,
+    /// What is in the name box while the person types there.
+    part_name: Option<String>,
     check: CheckPanel,
     session: Session,
     camera: Camera,
@@ -107,6 +114,9 @@ impl StowBench {
             rebuild: RebuildTool::default(),
             simplify: SimplifyTool::default(),
             paint: PaintTool::default(),
+            cut: CutTool::default(),
+            chosen_part: None,
+            part_name: None,
             check: CheckPanel::default(),
             session: Session::default(),
             camera: Camera::fitting(1.0),
@@ -224,6 +234,7 @@ impl StowBench {
         context: &egui::Context,
         frame: &eframe::Frame,
         format: Format,
+        only_shown: bool,
     ) {
         let Some(model) = self.session.model() else {
             return;
@@ -249,7 +260,8 @@ impl StowBench {
             may_replace = false;
         }
         let context = context.clone();
-        self.session.save(path, format, may_replace, move || {
+        let keep = only_shown.then(|| model.visible.clone());
+        self.session.save(path, format, may_replace, keep, move || {
             context.request_repaint();
         });
     }
@@ -308,6 +320,7 @@ impl StowBench {
             (Tool::Rebuild, text::TOOL_REBUILD),
             (Tool::Simplify, text::TOOL_SIMPLIFY),
             (Tool::Paint, text::TOOL_PAINT),
+            (Tool::Cut, text::TOOL_CUT),
         ] {
             ui.selectable_value(&mut self.tool, tool, name);
         }
@@ -467,6 +480,14 @@ impl StowBench {
                 asked.palette = self.paint.show(ui, model, unit);
             });
         }
+        if self.tool == Tool::Cut {
+            ui.add_space(16.0);
+            ui.add_enabled_ui(!is_opening, |ui| match self.cut.show(ui, model, unit) {
+                Some(CutAsk::Cut(command)) => asked.change = Some(command),
+                Some(CutAsk::Repair) => self.tool = Tool::Repair,
+                None => {}
+            });
+        }
         ui.add_space(16.0);
         if self.check.show(ui, model, &mut self.camera) {
             let context = ui.ctx().clone();
@@ -496,7 +517,10 @@ impl StowBench {
         }
         if model.model().parts.len() > 1 {
             ui.add_space(16.0);
-            part_list(ui, model);
+            if let Some(command) = part_list(ui, model, &mut self.chosen_part, &mut self.part_name)
+            {
+                asked.change = Some(command);
+            }
         }
 
         ui.add_space(16.0);
@@ -579,6 +603,9 @@ impl StowBench {
                 ));
                 if has_marks && let Some(model) = self.session.model() {
                     self.check.draw(ui, rect, model, to_screen * to_camera);
+                    if self.tool == Tool::Cut && model.changing().is_none() {
+                        self.cut.draw(ui, rect, model, to_screen * to_camera);
+                    }
                     if has_brush {
                         let seen = seen(&self.camera, rect, model);
                         let brush = self.paint.brush();
@@ -916,7 +943,9 @@ impl eframe::App for StowBench {
         } else if let Some(change) = asked.change {
             match change {
                 // This is quick, and the panel has checked that it will work.
-                Command::Resize(_) => self.edit(&context, |model| model.apply(change).is_ok()),
+                Command::Resize(_) | Command::Rename { .. } => {
+                    self.edit(&context, |model| model.apply(change).is_ok());
+                }
                 _ => self.start_change(&context, change),
             }
         }
@@ -931,7 +960,9 @@ impl eframe::App for StowBench {
             match window.show(&context, model) {
                 Answer::Undecided => self.save_window = Some(window),
                 Answer::Cancel => {}
-                Answer::Save(format) => self.choose_where_to_save(&context, frame, format),
+                Answer::Save(format, only_shown) => {
+                    self.choose_where_to_save(&context, frame, format, only_shown);
+                }
             }
         } else if asked.save && self.can_save() {
             self.save_window = self.session.model().map(SaveWindow::new);
@@ -1013,27 +1044,6 @@ pub fn long_list(
         });
 }
 
-/// Every part, with a box to show or hide it.
-fn part_list(ui: &mut egui::Ui, model: &mut OpenModel) {
-    ui.horizontal(|ui| {
-        ui.heading(text::PARTS);
-        ui.label(text::count(model.model().parts.len()));
-    });
-    ui.horizontal(|ui| {
-        if ui.button(text::SHOW_ALL).clicked() {
-            model.visible.fill(true);
-        }
-        if ui.button(text::HIDE_ALL).clicked() {
-            model.visible.fill(false);
-        }
-    });
-    long_list(ui, "parts", model.model().parts.len(), |ui, index| {
-        let name = &model.history.model().parts[index].name;
-        ui.checkbox(&mut model.visible[index], name)
-            .on_hover_text(name);
-    });
-}
-
 /// Shows how far a job is. Returns true if the person wants to stop it.
 pub fn progress_bar(ui: &mut egui::Ui, progress: &Progress, stop: &str) -> bool {
     // Often enough to look smooth.
@@ -1062,4 +1072,69 @@ fn message(ui: &egui::Ui, id: &str, view: egui::Rect, contents: impl FnOnce(&mut
                 .inner_margin(12.0)
                 .show(ui, contents);
         });
+}
+
+/// Every part, with a box to show or hide it. A click on a name lets the
+/// person change it. Returns the change.
+fn part_list(
+    ui: &mut egui::Ui,
+    model: &mut OpenModel,
+    chosen_part: &mut Option<usize>,
+    part_name: &mut Option<String>,
+) -> Option<Command> {
+    ui.horizontal(|ui| {
+        ui.heading(text::PARTS);
+        ui.label(text::count(model.model().parts.len()));
+    });
+    ui.horizontal(|ui| {
+        if ui.button(text::SHOW_ALL).clicked() {
+            model.visible.fill(true);
+        }
+        if ui.button(text::HIDE_ALL).clicked() {
+            model.visible.fill(false);
+        }
+    });
+    let count = model.model().parts.len();
+    let chosen = chosen_part.filter(|&index| index < count);
+    let mut choose = None;
+    long_list(ui, "parts", count, |ui, index| {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut model.visible[index], "")
+                .on_hover_text(text::PART_SHOW);
+            let name = &model.history.model().parts[index].name;
+            let shown = if name.is_empty() { text::NO_NAME } else { name };
+            let row = ui.selectable_label(chosen == Some(index), shown);
+            if row.on_hover_text(text::PART_RENAME_HINT).clicked() {
+                choose = Some(index);
+            }
+        });
+    });
+    if let Some(index) = choose {
+        *chosen_part = (chosen != Some(index)).then_some(index);
+        *part_name = None;
+    }
+    let is_new = choose.is_some();
+    let index = chosen_part.filter(|&index| index < count)?;
+    let own = &model.model().parts[index].name;
+    let mut name = part_name.take().unwrap_or_else(|| own.clone());
+    let mut change = None;
+    ui.horizontal(|ui| {
+        let label = ui.label(text::PAINT_NAME);
+        let field = egui::TextEdit::singleline(&mut name).desired_width(150.0);
+        let field = ui.add(field).labelled_by(label.id);
+        if is_new {
+            field.request_focus();
+        }
+        if field.lost_focus() || ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            if name.trim() != own.as_str() && !name.trim().is_empty() {
+                change = Some(Command::Rename {
+                    part: index,
+                    name: name.trim().to_owned(),
+                });
+            }
+        } else if field.has_focus() || name != *own {
+            *part_name = Some(name);
+        }
+    });
+    change
 }

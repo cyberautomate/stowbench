@@ -486,10 +486,14 @@ impl OpenModel {
                 changing.command,
                 Command::Repair { .. } | Command::Fill { .. }
             );
+            if let Command::Cut { parts, .. } = &changing.command {
+                self.visible = visible_after_cut(self.model(), &model, parts, &self.visible);
+            }
             if !can_be_nothing || !is_same(self.model(), &model) {
                 self.history.put(changing.command.clone(), model);
             }
             let model = self.history.model();
+            self.visible.resize(model.parts.len(), true);
             if let Some(bounds) = model.bounds() {
                 self.bounds = bounds;
             }
@@ -612,6 +616,25 @@ impl OpenModel {
     }
 }
 
+/// Which parts are shown after a cut. Each part that was cut became two, which
+/// are shown as it was.
+fn visible_after_cut(old: &Model, new: &Model, cut: &[usize], visible: &[bool]) -> Vec<bool> {
+    let mut shown = Vec::with_capacity(new.parts.len());
+    let mut next = new.parts.iter();
+    for (index, part) in old.parts.iter().enumerate() {
+        let is_visible = visible.get(index) != Some(&false);
+        let Some(first) = next.next() else {
+            break;
+        };
+        shown.push(is_visible);
+        if cut.contains(&index) && !Arc::ptr_eq(&first.mesh, &part.mesh) {
+            next.next();
+            shown.push(is_visible);
+        }
+    }
+    shown
+}
+
 /// True if a change left everything as it was.
 fn is_same(old: &Model, new: &Model) -> bool {
     let mut parts = old.parts.iter().zip(&new.parts);
@@ -692,6 +715,7 @@ impl Session {
         path: PathBuf,
         format: Format,
         may_replace: bool,
+        keep: Option<Vec<bool>>,
         on_done: impl FnOnce() + Send + 'static,
     ) {
         let Some(open) = &self.model else {
@@ -700,7 +724,18 @@ impl Session {
         if self.saving.is_some() {
             return;
         }
-        let model = Arc::clone(open.model());
+        let mut model = Arc::clone(open.model());
+        // Only some of the parts: the file then holds less than the model.
+        let is_part = keep.is_some();
+        if let Some(keep) = keep {
+            let mut some = Model::clone(&model);
+            let mut index = 0;
+            some.parts.retain(|_| {
+                index += 1;
+                keep.get(index - 1) != Some(&false)
+            });
+            model = Arc::new(some);
+        }
         let (sender, result) = channel();
         self.problem = None;
         self.saved = None;
@@ -721,7 +756,7 @@ impl Session {
         });
         self.saving = Some(Saving {
             file_name,
-            model: Some(saved),
+            model: (!is_part).then_some(saved),
             progress: shown,
             result,
             thread,
@@ -922,7 +957,7 @@ fn prepare(path: &Path, file_name: String, progress: &Progress) -> Result<OpenMo
 mod tests {
     use super::*;
     use std::fs;
-    use stowbench_engine::{Band, Filament, FilamentNumber, FillArea, Target};
+    use stowbench_engine::{Band, Filament, FilamentNumber, FillArea, Plane, Target};
 
     const TRIANGLE: &str = "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 4 0 0\nvertex 0 3 0\nendloop\nendfacet\nendsolid a\n";
 
@@ -961,13 +996,81 @@ mod tests {
 
     fn save_and_wait(session: &mut Session, path: PathBuf, may_replace: bool) {
         let (sender, done) = channel();
-        session.save(path, Format::Stl, may_replace, move || {
+        session.save(path, Format::Stl, may_replace, None, move || {
             sender.send(()).unwrap();
         });
         assert!(session.saving().is_some());
         done.recv().unwrap();
         session.update();
         assert!(session.saving().is_none());
+    }
+
+    /// A closed box, 10 mm on each side, as an STL file.
+    fn cube() -> String {
+        let corner = |bits: usize| [bits & 1, (bits >> 1) & 1, (bits >> 2) & 1].map(|bit| bit * 10);
+        // Two triangles for each side, facing out
+        let sides = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        let mut text = String::from("solid cube\n");
+        for [a, b, c, d] in sides {
+            for triangle in [[a, b, c], [a, c, d]] {
+                text += "facet normal 0 0 0\nouter loop\n";
+                for at in triangle {
+                    let [x, y, z] = corner(at);
+                    text += &format!("vertex {x} {y} {z}\n");
+                }
+                text += "endloop\nendfacet\n";
+            }
+        }
+        text + "endsolid cube\n"
+    }
+
+    #[test]
+    fn the_parts_that_are_shown_can_be_saved_alone() {
+        let mut session = Session::default();
+        assert!(open_and_wait(&mut session, file("cube.stl", &cube())));
+        let model = session.model_mut().unwrap();
+        let plane = Plane {
+            point: [0.0, 0.0, 4.0],
+            normal: [0.0, 0.0, 1.0],
+        };
+        change_and_wait(
+            model,
+            Command::Cut {
+                plane,
+                parts: vec![0],
+            },
+        );
+        assert_eq!(model.model().parts.len(), 2);
+        assert_eq!(model.visible, [true, true]);
+        model.visible[1] = false;
+        let target = file("top.3mf", "");
+        let (sender, done) = channel();
+        let format = Format::ThreeMf(None);
+        session.save(
+            target.clone(),
+            format,
+            true,
+            Some(vec![true, false]),
+            move || {
+                sender.send(()).unwrap();
+            },
+        );
+        done.recv().unwrap();
+        session.update();
+        assert!(session.problem().is_none());
+        let saved = stowbench_engine::open_file(&target).unwrap().model;
+        assert_eq!(saved.parts.len(), 1);
+        let height = saved.bounds().unwrap().size()[2];
+        assert!((height - 6.0).abs() < 1e-4, "{height}");
+        // The whole model is not in a file yet.
+        assert!(session.model().unwrap().is_changed());
     }
 
     #[test]
@@ -1287,7 +1390,7 @@ mod tests {
 
         // A change while the copy is being saved is not in it.
         let (sender, done) = channel();
-        session.save(target.clone(), Format::Stl, true, move || {
+        session.save(target.clone(), Format::Stl, true, None, move || {
             sender.send(()).unwrap();
         });
         session.model_mut().unwrap().apply(twice.clone()).unwrap();
@@ -1297,7 +1400,7 @@ mod tests {
 
         // A copy of the last model says nothing about the next one.
         let (sender, done) = channel();
-        session.save(target, Format::Stl, true, move || {
+        session.save(target, Format::Stl, true, None, move || {
             sender.send(()).unwrap();
         });
         done.recv().unwrap();
@@ -1401,7 +1504,7 @@ mod tests {
         let mut session = Session::default();
         assert!(open_and_wait(&mut session, file("closing.stl", TRIANGLE)));
         let target = file("closing copy.stl", "old");
-        session.save(target.clone(), Format::Stl, true, || {});
+        session.save(target.clone(), Format::Stl, true, None, || {});
         session.finish_saving();
         assert_eq!(fs::read(target).unwrap().len(), 134);
     }

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::band::Band;
 use crate::brush::{Dab, stroke};
 use crate::color::{FillArea, PaletteChange, Target, fill};
+use crate::cut::{CutError, Plane, cut};
 use crate::model::{Mesh, Model, Part, Placement};
 use crate::paint::{FilamentNumber, Paint};
 use crate::progress::{Cancelled, Progress, expect_memory};
@@ -50,6 +51,10 @@ pub enum Command {
     Brush(Vec<Dab>),
     /// Changes the list of filaments.
     Palette(PaletteChange),
+    /// Cuts parts in two. These are positions in [`Model::parts`].
+    Cut { plane: Plane, parts: Vec<usize> },
+    /// Gives a part another name.
+    Rename { part: usize, name: String },
 }
 
 /// How far to simplify a model.
@@ -87,6 +92,10 @@ pub enum EditError {
     OutOfMemory,
     /// The person asked to stop.
     Cancelled,
+    /// A cut that goes past every part.
+    Missed,
+    /// A part that is not closed where it would be cut.
+    NotClosed,
 }
 
 impl fmt::Display for EditError {
@@ -109,6 +118,10 @@ impl fmt::Display for EditError {
                 "There is not enough free memory for this. Close some other programs and try again."
             }
             Self::Cancelled => "This was cancelled.",
+            Self::Missed => "The plane doesn't go through the model. Move it, and try again.",
+            Self::NotClosed => {
+                "The model has holes or other problems where it would be cut. Repair it first, and try again."
+            }
         })
     }
 }
@@ -127,6 +140,13 @@ impl Command {
     pub fn run_with(&self, model: &Model, progress: &Progress) -> Result<Model, EditError> {
         match self {
             Self::Resize(factors) => resize(model, *factors),
+            Self::Rename { part, name } => {
+                let mut model = model.clone();
+                if let Some(part) = model.parts.get_mut(*part) {
+                    part.name.clone_from(name);
+                }
+                Ok(model)
+            }
             Self::Repair { remove } => repair_parts(model, remove, progress),
             Self::Rebuild { detail, parts } => rebuild_parts(model, *detail, parts, progress),
             Self::Simplify(amount) => {
@@ -145,6 +165,13 @@ impl Command {
                 .paint(model, progress)
                 .map_err(|Cancelled| EditError::Cancelled),
             Self::Palette(change) => Ok(change.run(model)),
+            Self::Cut { plane, parts } => {
+                cut(model, *plane, parts, progress).map_err(|error| match error {
+                    CutError::Missed => EditError::Missed,
+                    CutError::NotClosed => EditError::NotClosed,
+                    CutError::Cancelled => EditError::Cancelled,
+                })
+            }
         }
     }
 }
