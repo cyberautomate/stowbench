@@ -347,13 +347,35 @@ Where one way can't close an area, StowBench tries the other. A through cut acro
 
 ## Connectors
 
-*Ticket: [add connectors](https://github.com/cyberautomate/stowbench/issues/29)*
+*Tickets: [add connectors](https://github.com/cyberautomate/stowbench/issues/29), [why loose pegs](https://github.com/cyberautomate/stowbench/issues/8), [how holes are made](adr/0010-connector-holes-on-flat-faces.md)*
 
-**What you do:** click a cut face, or let the app choose places with the most room.
+**What you do:** cut the model first. Then choose **Connectors**. StowBench lists the faces of two parts that lie on each other, such as the two faces of the cut, largest first. Choose the peg's shape and size, then either press **Choose places**, or hide one of the two parts and click on its face. Clicking a place again takes it away. Press **Add connectors**. It is one step that **Undo** takes back.
 
-**What happens:** StowBench makes a socket in that face and another exactly opposite it in the partner face. It adds a peg as a separate part. The socket is slightly larger than the peg, because printed plastic is never perfectly exact. That extra space is the clearance. The right amount depends on your printer, so you can print a small test piece to find it.
+**What happens:** StowBench cuts a hole at each place in both faces, so the holes line up exactly, and adds one peg for each hole as a part of its own. The pegs stand in a row beside the model, ready to print on their ends.
 
-Pegs are loose, not built into a part. Parts are usually printed resting on the cut face, and a pin sticking out of it would get in the way. Pegs can be round, triangular or rectangular. The clearance starts at 0.2 mm on each side, a number that will be confirmed with test prints before release. *([Why loose pegs](https://github.com/cyberautomate/stowbench/issues/8))*
+- **Shapes:** round, triangle, or rectangle. A triangle or a rectangle can't turn in its hole.
+- **Sizes:** the width (across a round peg, along a side of a triangle, or the short side of a rectangle), the length of a rectangle, and the hole depth. The peg is twice as long as one hole is deep, less the clearance at both ends, so it doesn't bottom out.
+- **Clearance:** the hole is larger than the peg by this much on each side, because printed plastic is never exact. It starts at 0.2 mm.
+- **Clearance test:** **Save a clearance test piece…** saves a small plate with five holes for the peg, with clearances of 0.1, 0.15, 0.2, 0.25 and 0.3 mm, from the corner that is cut off. Print it with the peg, and use the tightest hole the peg slides into.
+
+Pegs are loose, not built into a part. Parts are usually printed resting on the cut face, and a pin sticking out of it would get in the way.
+
+**Choosing places:** StowBench lays both faces flat and looks at a grid of spots where they overlap. For each spot it measures the room: how far it is to the nearest edge of either face. A peg needs its own size plus 1 mm of wall. One peg goes where there is most room. With more pegs, they spread out as far from each other as they can. Each place is tried before it is offered, so a place over a thin part of the model is passed over. If no place works, the panel says so.
+
+**What is refused**, with a message that says why:
+
+- A hole too near the edge of its face, or off it. At least 1 mm of wall is left round each hole.
+- A hole that would come out of the part somewhere else, because the part is thinner than the hole is deep.
+- Two holes that overlap.
+
+**How it works:**
+
+1. **Finding the faces.** For each part, triangles that lie in one plane are grouped by their plane, rounded. Planes that rounding split are joined again. Faces of two parts on the same plane, facing opposite ways, that overlap by at least 4 mm² make a pair. Hidden parts count too, so a face can be clicked with its partner hidden.
+2. **Cutting a hole.** The triangles on the face are taken out, and the face is filled again with `spade`'s constrained triangulation, with the outline of the face and the outline of each hole as edges that must stay. Triangles inside a hole are left out. Walls go down from each side of the hole's outline to a copy of it at the hole's depth, and a floor closes it. A round hole has 48 sides.
+3. **Checking.** The walls and floor must not cross any other triangle of the part, and the middle of the floor must be inside the part as it was: a line from it crosses the old surface an odd number of times.
+4. Every triangle that is not on the face is kept as it was, with its paint. The new triangles have the part's own filament.
+
+A part that is placed with a scale still gets holes of the right size: the hole is made in the model's millimetres and then moved into the part.
 
 ## Fit to printer
 

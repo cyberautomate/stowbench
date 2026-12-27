@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::band::Band;
 use crate::brush::{Dab, stroke};
 use crate::color::{FillArea, PaletteChange, Target, fill};
+use crate::connect::{ConnectError, Peg, connect};
 use crate::cut::{CutError, Plane, cut};
 use crate::model::{Mesh, Model, Part, Placement};
 use crate::paint::{FilamentNumber, Paint};
@@ -56,6 +57,16 @@ pub enum Command {
     Cut { plane: Plane, parts: Vec<usize> },
     /// Gives a part another name.
     Rename { part: usize, name: String },
+    /// Cuts matching holes into the two flat faces of a joint, at each spot,
+    /// and adds a peg for each as a new part beside the model.
+    Connect {
+        /// Positions in [`Model::parts`]. The plane faces out of the first.
+        parts: [usize; 2],
+        plane: Plane,
+        /// Where the holes go, in the model's millimetres, on the plane.
+        spots: Vec<[f64; 3]>,
+        peg: Peg,
+    },
     /// Makes a closed part of one color area, or of every color of some
     /// parts. Patches smaller than `merge_below` square millimetres take the
     /// color around them first.
@@ -113,6 +124,14 @@ pub enum EditError {
     Crossing,
     /// A split of a part that is not closed.
     NotClosedToSplit,
+    /// Connectors where the parts have no flat faces that lie on each other.
+    NoFace,
+    /// A connector hole too near the edge of its face.
+    NearEdge,
+    /// A connector hole that would come out of the part.
+    BreaksThrough,
+    /// Connector holes that overlap.
+    Overlap,
 }
 
 impl fmt::Display for EditError {
@@ -146,6 +165,16 @@ impl fmt::Display for EditError {
             Self::NotClosedToSplit => {
                 "The model has holes or other problems, so its colors can't be closed. Repair it first, and try again."
             }
+            Self::NoFace => {
+                "These parts have no flat faces that lie on each other here, so there is nowhere for a connector. Connectors go on the two faces of a cut."
+            }
+            Self::NearEdge => {
+                "A hole would be too near the edge of the face, or off it. Move it further in, or choose a smaller peg."
+            }
+            Self::BreaksThrough => {
+                "A hole would come out of the part somewhere else, because the part is too thin there. Choose a shorter peg, or move the hole."
+            }
+            Self::Overlap => "Two holes would overlap. Move them further apart.",
         })
     }
 }
@@ -164,6 +193,17 @@ impl Command {
     pub fn run_with(&self, model: &Model, progress: &Progress) -> Result<Model, EditError> {
         match self {
             Self::Resize(factors) => resize(model, *factors),
+            Self::Connect {
+                parts,
+                plane,
+                spots,
+                peg,
+            } => connect(model, *parts, *plane, spots, peg).map_err(|error| match error {
+                ConnectError::NoFace => EditError::NoFace,
+                ConnectError::NearEdge => EditError::NearEdge,
+                ConnectError::BreaksThrough => EditError::BreaksThrough,
+                ConnectError::Overlap => EditError::Overlap,
+            }),
             Self::Rename { part, name } => {
                 let mut model = model.clone();
                 if let Some(part) = model.parts.get_mut(*part) {

@@ -17,6 +17,31 @@ pub const TOOL_SIMPLIFY: &str = "Simplify";
 pub const TOOL_PAINT: &str = "Paint";
 pub const TOOL_CUT: &str = "Cut";
 pub const TOOL_SPLIT: &str = "Split by color";
+pub const TOOL_CONNECT: &str = "Connectors";
+pub const CONNECT_ABOUT: &str = "Adds matching holes to two faces that lie on each other, such as the two faces of a cut, and pegs that join them. The pegs are added as parts of their own, ready to print.";
+pub const CONNECT_LOOKING: &str = "Looking for faces that lie on each other…";
+pub const CONNECT_NO_FACES: &str = "No flat faces of two parts lie on each other. Cut the model first with the Cut tool, or show both parts.";
+pub const CONNECT_FACES: &str = "Faces";
+pub const CONNECT_PEG: &str = "Peg";
+pub const PEG_ROUND: &str = "Round";
+pub const PEG_TRIANGLE: &str = "Triangle";
+pub const PEG_RECTANGLE: &str = "Rectangle";
+pub const PEG_WIDTH: &str = "Width";
+pub const PEG_LENGTH: &str = "Length";
+pub const PEG_DEPTH: &str = "Hole depth";
+pub const PEG_CLEARANCE: &str = "Clearance";
+pub const PEG_CLEARANCE_HINT: &str = "The gap between the peg and the wall of its hole, on each side. Print the clearance test to find the one that suits your printer.";
+pub const PEG_CLEARANCE_RESET: &str = "Back to 0.2 mm";
+pub const CONNECT_PLACES: &str = "Places";
+pub const CONNECT_CLICK: &str = "Let StowBench choose the places with the most room, or hide one of the two parts and click its face. Click a place again to take it away.";
+pub const CONNECT_COUNT: &str = "Pegs";
+pub const CONNECT_CHOOSE: &str = "Choose places";
+pub const CONNECT_CLEAR: &str = "Clear the places";
+pub const CONNECT_NO_ROOM: &str = "No place on these faces has room for a peg of this size and depth. Choose a smaller peg or a shallower hole.";
+pub const CONNECT_ADD: &str = "Add connectors";
+pub const CONNECT_TEST: &str = "Clearance test";
+pub const CONNECT_SAVE_TEST: &str = "Save a clearance test piece…";
+pub const CLEARANCE_TEST_FILE: &str = "clearance test.3mf";
 pub const SPLIT_ABOUT: &str = "Turns each color into a closed part of its own, to print one color at a time and put the parts together. Click a color on the model to split off only that area.";
 pub const SPLIT_ONE_COLOR: &str = "Every part shown has one color, so there is nothing to split. Paint the model first, or open a painted 3MF file.";
 pub const SPLIT_REPAIR_FIRST: &str =
@@ -435,6 +460,29 @@ pub fn split_hidden(names: &[String]) -> String {
     )
 }
 
+/// Names two faces that lie on each other by their parts.
+pub fn joint(first: &str, second: &str, area: &str) -> String {
+    format!("{first} and {second}, {area}")
+}
+
+/// Says how many places are chosen for pegs.
+pub fn places(count: usize) -> String {
+    match count {
+        0 => "No places chosen yet.".to_owned(),
+        1 => "1 place chosen.".to_owned(),
+        _ => format!("{count} places chosen."),
+    }
+}
+
+/// Explains the clearance test piece.
+pub fn connect_test_about(clearances: &[f64]) -> String {
+    let list: Vec<String> = clearances.iter().map(|c| format!("{c}")).collect();
+    format!(
+        "A plate with holes for the peg above, with clearances of {} mm from the corner that is cut off. Print it with the peg, and use the tightest hole the peg slides into.",
+        list.join(", ")
+    )
+}
+
 /// Says how many patches are too small to print.
 pub fn small_patches(count: usize, smallest: f64, below: f64) -> String {
     let patches = if count == 1 {
@@ -465,6 +513,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Band(_) => "height band",
         Command::Cut { .. } => "cut",
         Command::Split { .. } => "split by color",
+        Command::Connect { .. } => "connectors",
         Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
@@ -484,6 +533,7 @@ pub fn running(command: &Command) -> &'static str {
         }
         Command::Cut { .. } => "Cutting…",
         Command::Split { .. } => "Splitting by color…",
+        Command::Connect { .. } => "Adding connectors…",
         Command::Rename { .. } => "Renaming…",
     }
 }
