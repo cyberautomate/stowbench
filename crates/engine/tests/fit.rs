@@ -146,3 +146,32 @@ fn numbers_of_two_digits_fit_and_a_small_face_gets_none() {
     let (_, report) = fit_model(&thin, &cuts, &[0], true, None).unwrap();
     assert_eq!((report.numbered, report.too_small_for_number), (0, 1));
 }
+
+#[test]
+fn a_model_of_several_parts_is_cut_and_saved_with_its_parts_in_order() {
+    // Two parts in one group: a long one that needs cutting, and a short one
+    // that the cut misses.
+    let mut model = model(&box_triangles([0.0; 3], [400.0, 40.0, 40.0]));
+    let short = model.parts[0].clone();
+    let mut short = short;
+    short.mesh = model_part_mesh(&box_triangles([300.0, 50.0, 0.0], [80.0, 40.0, 40.0]));
+    model.parts.push(short);
+    let parts = too_big(&model, A1, 5.0);
+    assert_eq!(parts, [0, 1]);
+    let cuts = suggest_cuts(&model, &parts, A1, 5.0).unwrap();
+    let (cut, _) = fit_model(&model, &cuts, &parts, true, Some(&Peg::default())).unwrap();
+    let groups: Vec<usize> = cut.parts.iter().map(|part| part.group).collect();
+    let mut sorted = groups.clone();
+    sorted.sort_unstable();
+    assert_eq!(groups, sorted);
+    let folder = std::env::temp_dir().join(format!("stowbench-fit-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("cut.3mf");
+    stowbench_engine::save_copy(&cut, &path, stowbench_engine::Format::ThreeMf(None), true)
+        .unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+fn model_part_mesh(triangles: &[[[f32; 3]; 3]]) -> std::sync::Arc<stowbench_engine::Mesh> {
+    std::sync::Arc::clone(&model(triangles).parts[0].mesh)
+}

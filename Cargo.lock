@@ -2819,6 +2819,7 @@ dependencies = [
  "bytemuck",
  "eframe",
  "glam",
+ "png",
  "rfd",
  "serde_json",
  "stowbench-engine",

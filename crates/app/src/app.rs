@@ -18,6 +18,7 @@ use crate::check_panel::CheckPanel;
 use crate::connect::{ConnectAsk, ConnectTool, TEST_CLEARANCES};
 use crate::cut::{CutAsk, CutTool};
 use crate::fit::{FitAsk, FitTool};
+use crate::guide::{EXAMPLE, Guide, GuideAsk};
 use crate::leave::{self, Leaving, Next, Step};
 use crate::paint::{PaintTool, PaletteStep, swatch};
 use crate::rebuild::RebuildTool;
@@ -79,6 +80,8 @@ pub struct StowBench {
     /// The person knows what will be lost.
     may_close: bool,
     is_about_open: bool,
+    guide: Guide,
+    is_guide_open: bool,
     /// The report of a fault that did not stop the app.
     crash: Option<PathBuf>,
     is_crash_test: bool,
@@ -139,6 +142,8 @@ impl StowBench {
             leaving: None,
             may_close: false,
             is_about_open: false,
+            guide: Guide::default(),
+            is_guide_open: false,
             crash: None,
             is_crash_test,
             graphics,
@@ -176,6 +181,17 @@ impl StowBench {
     pub fn open(&mut self, context: &egui::Context, path: PathBuf) {
         let context = context.clone();
         self.session.open(path, move || context.request_repaint());
+    }
+
+    /// Opens the guide's example model, from a copy in the temporary folder.
+    fn open_example(&mut self, context: &egui::Context) {
+        let folder = std::env::temp_dir().join(text::APP_NAME);
+        let path = folder.join("rocket.stl");
+        let written =
+            std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, EXAMPLE));
+        if written.is_ok() {
+            self.leave(context, Next::Open(path));
+        }
     }
 
     fn choose_file(&mut self, context: &egui::Context, frame: &eframe::Frame) {
@@ -347,6 +363,13 @@ impl StowBench {
             // From the bottom up, so the last comes first.
             if ui.button(text::ABOUT).clicked() {
                 self.is_about_open = true;
+            }
+            if ui
+                .button(text::GUIDE)
+                .on_hover_text(text::GUIDE_HINT)
+                .clicked()
+            {
+                self.is_guide_open = !self.is_guide_open;
             }
             ui.add_space(4.0);
             self.settings(ui);
@@ -1094,6 +1117,17 @@ impl eframe::App for StowBench {
 
         if self.is_about_open {
             self.is_about_open = about::show(&context);
+        }
+        if context.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1)) {
+            self.is_guide_open = !self.is_guide_open;
+        }
+        if self.is_guide_open {
+            let mut is_open = true;
+            let ask = self.guide.show(&context, &mut is_open);
+            self.is_guide_open = is_open;
+            if let Some(GuideAsk::OpenExample) = ask {
+                self.open_example(&context);
+            }
         }
 
         if let Some(mut window) = self.save_window.take()

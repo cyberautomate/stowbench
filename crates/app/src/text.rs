@@ -257,6 +257,10 @@ pub const VIEW_LABEL: &str = "3D view of the model";
 pub const DISMISS: &str = "Close";
 
 pub const ABOUT: &str = "About";
+pub const GUIDE: &str = "Guide";
+pub const GUIDE_HINT: &str = "F1";
+pub const GUIDE_TITLE: &str = "StowBench guide";
+pub const GUIDE_EXAMPLE: &str = "Open the example rocket";
 pub const ABOUT_LICENSE: &str =
     "Free and open source, under the GNU General Public License, version 3.";
 pub const ABOUT_OFFLINE: &str = "StowBench never uses the internet. Your models stay on this computer. To look for a new version, visit the project page.";
