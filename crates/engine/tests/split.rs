@@ -249,10 +249,90 @@ fn an_inlay_deeper_than_the_part_is_refused() {
     assert_eq!(old.parts.len(), 1);
 }
 
+/// A white cylinder standing on its end, 20 mm across and 20 mm high, with
+/// sides made of long thin triangles from top to bottom, as exported from
+/// most design programs.
+fn cylinder() -> Model {
+    tube(64, 10.0, 20.0)
+}
+
+fn tube(sides: usize, radius: f32, height: f32) -> Model {
+    let at = |k: usize| {
+        let angle = k as f32 / sides as f32 * std::f32::consts::TAU;
+        (radius * angle.cos(), radius * angle.sin())
+    };
+    let mut triangles = Vec::new();
+    for k in 0..sides {
+        let (x0, y0) = at(k);
+        let (x1, y1) = at((k + 1) % sides);
+        triangles.push([[x0, y0, 0.0], [x1, y1, 0.0], [x1, y1, height]]);
+        triangles.push([[x0, y0, 0.0], [x1, y1, height], [x0, y0, height]]);
+        triangles.push([[0.0, 0.0, 0.0], [x1, y1, 0.0], [x0, y0, 0.0]]);
+        triangles.push([[0.0, 0.0, height], [x0, y0, height], [x1, y1, height]]);
+    }
+    colored(&model(&triangles))
+}
+
+/// Checks that a band round the middle came off as a ring with the expected
+/// volume, and that nothing is left painted.
+fn check_ring(old: &Model, new: &Model, ring: f64) {
+    check(old, new);
+    assert_eq!(new.parts.len(), 2, "one ring and the rest");
+    assert!(
+        new.parts.iter().all(|part| part.paint.is_none()),
+        "all split"
+    );
+    let found = volume(new, 1);
+    assert!((found / ring - 1.0).abs() < 0.04, "{found} {ring}");
+}
+
 #[test]
-fn a_stripe_round_sharp_corners_is_cut_through_when_an_inlay_would_fold() {
+fn a_band_round_a_box_becomes_an_inlay_ring() {
     let old = banded_box(4.0, 6.0);
     let new = split_with(&old, SplitWay::Inlay { depth: 1.0 }).unwrap();
-    check(&old, &new);
-    assert!((volume(&new, 1) - 200.0).abs() < 5.0);
+    // Outside 10 by 10, inside 8 by 8, 2 high.
+    check_ring(&old, &new, (100.0 - 64.0) * 2.0);
+}
+
+#[test]
+fn a_band_round_a_box_can_be_cut_through() {
+    let old = banded_box(4.0, 6.0);
+    let new = split_with(&old, SplitWay::Through).unwrap();
+    check_ring(&old, &new, 200.0);
+}
+
+#[test]
+fn a_band_round_a_cylinder_becomes_an_inlay_ring() {
+    let old = band(&cylinder(), 8.0, 12.0);
+    let new = split_with(&old, SplitWay::Inlay { depth: 1.0 }).unwrap();
+    // The 64 sides make the cylinder a bit smaller than a round one.
+    let area = |radius: f64| 32.0 * radius * radius * (std::f64::consts::TAU / 64.0).sin();
+    check_ring(&old, &new, (area(10.0) - area(9.0)) * 4.0);
+}
+
+#[test]
+fn a_band_round_a_cylinder_can_be_cut_through() {
+    let old = band(&cylinder(), 8.0, 12.0);
+    let new = split_with(&old, SplitWay::Through).unwrap();
+    let area = 32.0 * 100.0 * (std::f64::consts::TAU / 64.0).sin();
+    check_ring(&old, &new, area * 4.0);
+}
+
+#[test]
+fn a_band_with_jagged_edges_round_a_tall_cylinder_splits_both_ways() {
+    // Long thin sides make the band's edges step up and down as they go
+    // round, so the face across them has to be straightened.
+    let (sides, radius, from, to) = (16, 5.0, 33.3, 35.1);
+    let old = band(&tube(sides, radius as f32, 80.0), from, to);
+    let area = |radius: f64| {
+        sides as f64 / 2.0 * radius * radius * (std::f64::consts::TAU / sides as f64).sin()
+    };
+    let new = split_with(&old, SplitWay::Through).unwrap();
+    check_ring(&old, &new, area(radius) * (to - from));
+    let new = split_with(&old, SplitWay::Inlay { depth: 1.0 }).unwrap();
+    check_ring(
+        &old,
+        &new,
+        (area(radius) - area(radius - 1.0)) * (to - from),
+    );
 }
