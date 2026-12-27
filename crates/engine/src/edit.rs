@@ -15,6 +15,7 @@ use crate::progress::{Cancelled, Progress, expect_memory};
 use crate::rebuild::{Estimate, Grid, rebuild};
 use crate::repair::repair;
 use crate::simplify::{Goal, simplify};
+use crate::split::{SplitError, SplitWay, SplitWhat, split};
 
 /// The largest and smallest size that a resize may give, in millimetres.
 /// Anything outside is almost certainly a slip of the finger.
@@ -55,6 +56,16 @@ pub enum Command {
     Cut { plane: Plane, parts: Vec<usize> },
     /// Gives a part another name.
     Rename { part: usize, name: String },
+    /// Makes a closed part of one color area, or of every color of some
+    /// parts. Patches smaller than `merge_below` square millimetres take the
+    /// color around them first.
+    Split {
+        what: SplitWhat,
+        way: SplitWay,
+        /// Positions in [`Model::parts`], for [`SplitWhat::All`].
+        parts: Vec<usize>,
+        merge_below: f64,
+    },
 }
 
 /// How far to simplify a model.
@@ -96,6 +107,12 @@ pub enum EditError {
     Missed,
     /// A part that is not closed where it would be cut.
     NotClosed,
+    /// A split of a part that has only one color.
+    OneColor,
+    /// A split whose hidden face would come out of the model.
+    Crossing,
+    /// A split of a part that is not closed.
+    NotClosedToSplit,
 }
 
 impl fmt::Display for EditError {
@@ -121,6 +138,13 @@ impl fmt::Display for EditError {
             Self::Missed => "The plane doesn't go through the model. Move it, and try again.",
             Self::NotClosed => {
                 "The model has holes or other problems where it would be cut. Repair it first, and try again."
+            }
+            Self::OneColor => "There is only one color here, so there is nothing to split.",
+            Self::Crossing => {
+                "The colors can't be divided this way here: the face between them would come out of the model or be paper thin. A color on a flat or hollow surface needs an inlay, and a color that wraps right round needs the through cut. Try the other way, or a smaller inlay depth."
+            }
+            Self::NotClosedToSplit => {
+                "The model has holes or other problems, so its colors can't be closed. Repair it first, and try again."
             }
         })
     }
@@ -171,6 +195,21 @@ impl Command {
                     CutError::NotClosed => EditError::NotClosed,
                     CutError::Cancelled => EditError::Cancelled,
                 })
+            }
+            Self::Split {
+                what,
+                way,
+                parts,
+                merge_below,
+            } => {
+                split(model, *what, *way, parts, *merge_below, progress).map_err(
+                    |error| match error {
+                        SplitError::NotClosed => EditError::NotClosedToSplit,
+                        SplitError::OneColor => EditError::OneColor,
+                        SplitError::Crossing => EditError::Crossing,
+                        SplitError::Cancelled => EditError::Cancelled,
+                    },
+                )
             }
         }
     }

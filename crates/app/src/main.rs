@@ -20,6 +20,7 @@ mod session;
 mod settings;
 mod simplify;
 mod speed;
+mod split;
 mod text;
 mod viewport;
 

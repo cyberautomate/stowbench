@@ -15,7 +15,8 @@ use std::time::Instant;
 
 use stowbench_engine::{
     Amount, Band, Command, Dab, Filament, FilamentNumber, FillArea, Format, History, MeshCheck,
-    Model, PaletteChange, Plane, Progress, Slicer, Surfaces, fill_area, open_file, save_copy,
+    Model, PaletteChange, Plane, Progress, SMALLEST_AREA, Slicer, SplitWay, SplitWhat, Surfaces,
+    fill_area, open_file, save_copy,
 };
 
 /// Opening must stay under this many seconds.
@@ -253,7 +254,7 @@ fn main() {
         to: 6.0,
         filament: FilamentNumber::new(2).unwrap(),
     });
-    results.measure("Paint a band", || drop(band.run(&colored).unwrap()));
+    let banded = results.measure("Paint a band", || band.run(&colored).unwrap());
     let middle = colored.bounds().unwrap().center().map(f64::from);
     let cut = Command::Cut {
         plane: Plane {
@@ -265,7 +266,17 @@ fn main() {
     results.measure("Cut a painted model in two", || {
         drop(cut.run(&colored).unwrap())
     });
-    drop((surfaces, colored));
+    let split = Command::Split {
+        what: SplitWhat::All,
+        way: SplitWay::Through,
+        parts: vec![0],
+        merge_below: SMALLEST_AREA,
+    };
+    let parts = results.measure("Split a painted band by color", || {
+        split.run(&banded).unwrap().parts.len()
+    });
+    assert_eq!(parts, 2);
+    drop((surfaces, colored, banded));
     results.most_seconds = MOST_SECONDS_TO_SIMPLIFY;
     let simplify = Command::Simplify(Amount::Share(0.5));
     results.measure("Simplify to half", || drop(simplify.run(&model).unwrap()));
