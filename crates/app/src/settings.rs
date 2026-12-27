@@ -105,6 +105,15 @@ impl Unit {
         format!("{value:.digits$} {}", self.symbol())
     }
 
+    /// Writes an area, given in square millimetres, with the unit.
+    pub fn area(self, square_millimetres: f64) -> String {
+        let value = square_millimetres / self.in_millimetres().powi(2);
+        match self {
+            Self::Millimetres => format!("{value:.0} mm²"),
+            Self::Inches => format!("{value:.2} in²"),
+        }
+    }
+
     pub fn length(self, millimetres: f64) -> String {
         format!("{} {}", self.number(millimetres), self.symbol())
     }

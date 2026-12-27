@@ -8,6 +8,7 @@ mod band;
 mod brush;
 mod check;
 mod color;
+mod connect;
 mod cut;
 mod edit;
 mod fill;
@@ -31,6 +32,9 @@ pub use band::Band;
 pub use brush::{Dab, Hit, Surfaces, fill_area};
 pub use check::{CheckError, MeshCheck, MeshProblem, Place, ProblemKind};
 pub use color::{FillArea, PaletteChange, Target};
+pub use connect::{
+    CLEARANCE, Joint, Peg, PegShape, THINNEST_WALL, best_spots, clearance_test, joints,
+};
 pub use cut::Plane;
 pub use edit::{Amount, Command, EditError, History, Piece, estimate_rebuild, simplify_model};
 pub use model::{Bounds, Mesh, Model, Part, Placement, Printer, Slicer};

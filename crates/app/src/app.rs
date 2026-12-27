@@ -8,11 +8,14 @@ use eframe::egui::{
     self, Align2, Key, KeyboardShortcut, Modifiers, PointerButton, RichText, Sense,
 };
 use glam::Vec2;
-use stowbench_engine::{Command, Format, OPENS, Progress, is_painted};
+use stowbench_engine::{
+    Command, Format, OPENS, Peg, Progress, clearance_test, is_painted, save_copy,
+};
 
 use crate::brush::Seen;
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
+use crate::connect::{ConnectAsk, ConnectTool, TEST_CLEARANCES};
 use crate::cut::{CutAsk, CutTool};
 use crate::leave::{self, Leaving, Next, Step};
 use crate::paint::{PaintTool, PaletteStep, swatch};
@@ -47,6 +50,7 @@ enum Tool {
     Paint,
     Cut,
     Split,
+    Connect,
 }
 
 pub struct StowBench {
@@ -59,6 +63,7 @@ pub struct StowBench {
     paint: PaintTool,
     cut: CutTool,
     split: SplitTool,
+    connect: ConnectTool,
     /// The part whose name can be changed in the list of parts.
     chosen_part: Option<usize>,
     /// What is in the name box while the person types there.
@@ -91,6 +96,7 @@ struct Asked {
     change: Option<Command>,
     palette: Option<PaletteStep>,
     apply_preview: bool,
+    save_test: Option<Peg>,
 }
 
 impl StowBench {
@@ -119,6 +125,7 @@ impl StowBench {
             paint: PaintTool::default(),
             cut: CutTool::default(),
             split: SplitTool::default(),
+            connect: ConnectTool::default(),
             chosen_part: None,
             part_name: None,
             check: CheckPanel::default(),
@@ -326,6 +333,7 @@ impl StowBench {
             (Tool::Paint, text::TOOL_PAINT),
             (Tool::Cut, text::TOOL_CUT),
             (Tool::Split, text::TOOL_SPLIT),
+            (Tool::Connect, text::TOOL_CONNECT),
         ] {
             ui.selectable_value(&mut self.tool, tool, name);
         }
@@ -493,6 +501,14 @@ impl StowBench {
                 None => {}
             });
         }
+        if self.tool == Tool::Connect {
+            ui.add_space(16.0);
+            ui.add_enabled_ui(!is_opening, |ui| match self.connect.show(ui, model, unit) {
+                Some(ConnectAsk::Connect(command)) => asked.change = Some(command),
+                Some(ConnectAsk::SaveTest(peg)) => asked.save_test = Some(peg),
+                None => {}
+            });
+        }
         if self.tool == Tool::Split {
             ui.add_space(16.0);
             ui.add_enabled_ui(!is_opening, |ui| match self.split.show(ui, model, unit) {
@@ -601,6 +617,9 @@ impl StowBench {
             if self.tool == Tool::Split {
                 self.split_on_click(ui, &response, asked);
             }
+            if self.tool == Tool::Connect {
+                self.connect_on_click(ui, &response);
+            }
             // The brush or the preview can have changed it.
             let view = match self.session.model() {
                 Some(model) if is_painting => Arc::clone(&model.view),
@@ -621,6 +640,9 @@ impl StowBench {
                     self.check.draw(ui, rect, model, to_screen * to_camera);
                     if self.tool == Tool::Cut && model.changing().is_none() {
                         self.cut.draw(ui, rect, model, to_screen * to_camera);
+                    }
+                    if self.tool == Tool::Connect && model.changing().is_none() {
+                        self.connect.draw(ui, rect, model, to_screen * to_camera);
                     }
                     if has_brush {
                         let seen = seen(&self.camera, rect, model);
@@ -780,6 +802,63 @@ impl StowBench {
         {
             asked.change = Some(self.split.click(target));
         }
+    }
+
+    /// Places or takes away a connector where the face was clicked.
+    fn connect_on_click(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        let Some(model) = self.session.model() else {
+            return;
+        };
+        if model.changing().is_some() || !self.connect.takes_clicks() {
+            return;
+        }
+        if response.hovered() && !response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        let Some(spot) = response.interact_pointer_pos() else {
+            return;
+        };
+        if !response.clicked_by(PointerButton::Primary) {
+            return;
+        }
+        let seen = seen(&self.camera, response.rect, model);
+        let (start, direction) = seen.line_through(spot);
+        let model_now = Arc::clone(model.model());
+        let target = model_now.first_hit(start.into(), direction.into(), &model.visible);
+        if let Some(target) = target {
+            self.connect.click(&model_now, target);
+        }
+    }
+
+    /// Saves a clearance test piece where the person chooses.
+    fn save_clearance_test(&mut self, frame: &eframe::Frame, peg: Peg) {
+        let folder = self.session.model().map(|model| model.folder.clone());
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("3MF", &["3mf"])
+            .set_file_name(text::CLEARANCE_TEST_FILE)
+            .set_parent(frame);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        let Some(mut path) = dialog.save_file() else {
+            return;
+        };
+        let is_right = path
+            .extension()
+            .is_some_and(|found| found.eq_ignore_ascii_case("3mf"));
+        if !is_right {
+            path.as_mut_os_string().push(".3mf");
+        }
+        let test = clearance_test(&peg, &TEST_CLEARANCES);
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.connect.test_saved = Some(
+            save_copy(&test, &path, Format::ThreeMf(None), true)
+                .map(|()| name)
+                .map_err(|error| error.to_string()),
+        );
     }
 
     /// True if the paint tool can change the model now.
@@ -1008,6 +1087,8 @@ impl eframe::App for StowBench {
                     self.choose_where_to_save(&context, frame, format, only_shown);
                 }
             }
+        } else if let Some(peg) = asked.save_test {
+            self.save_clearance_test(frame, peg);
         } else if asked.save && self.can_save() {
             self.save_window = self.session.model().map(SaveWindow::new);
             context.request_repaint();

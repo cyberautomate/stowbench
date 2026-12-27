@@ -14,4 +14,4 @@ A cut with a flat plane is much simpler than combining two solids. Every new edg
 
 - A part must be closed where the plane crosses it. A model with holes is sent to Repair first.
 - On 2 million triangles a cut takes well under a second, and the triangles that don't cross the plane are copied as they are.
-- Connectors (issue 29) need to combine a peg's hole with a part. That is a different job, and the choice of library for it is still open.
+- Connectors (issue 29) cut their holes on flat faces with our own code too. See [ADR 0010](0010-connector-holes-on-flat-faces.md).

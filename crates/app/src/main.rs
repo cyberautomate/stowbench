@@ -8,6 +8,7 @@ mod app;
 mod brush;
 mod camera;
 mod check_panel;
+mod connect;
 mod crash;
 mod cut;
 mod leave;

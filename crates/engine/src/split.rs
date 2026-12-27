@@ -1704,7 +1704,7 @@ fn face_across(
 }
 
 /// Where two triangles go through each other, if they do.
-fn triangles_cross(a: [Point; 3], b: [Point; 3]) -> Option<Point> {
+pub(crate) fn triangles_cross(a: [Point; 3], b: [Point; 3]) -> Option<Point> {
     (0..3).find_map(|k| {
         side_through(a[k], a[(k + 1) % 3], b).or_else(|| side_through(b[k], b[(k + 1) % 3], a))
     })
