@@ -4,7 +4,9 @@
 
 use std::time::Duration;
 
-use stowbench_engine::{Command, PaletteChange, ProblemKind};
+use stowbench_engine::{Command, PaletteChange, Peg, PegShape, ProblemKind};
+
+use crate::settings::Unit;
 
 pub const APP_NAME: &str = "StowBench";
 
@@ -18,6 +20,7 @@ pub const TOOL_PAINT: &str = "Paint";
 pub const TOOL_CUT: &str = "Cut";
 pub const TOOL_SPLIT: &str = "Split by color";
 pub const TOOL_CONNECT: &str = "Connectors";
+pub const TOOL_FIT: &str = "Fit to printer";
 pub const CONNECT_ABOUT: &str = "Adds matching holes to two faces that lie on each other, such as the two faces of a cut, and pegs that join them. The pegs are added as parts of their own, ready to print.";
 pub const CONNECT_LOOKING: &str = "Looking for faces that lie on each other…";
 pub const CONNECT_NO_FACES: &str = "No flat faces of two parts lie on each other. Cut the model first with the Cut tool, or show both parts.";
@@ -514,6 +517,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Cut { .. } => "cut",
         Command::Split { .. } => "split by color",
         Command::Connect { .. } => "connectors",
+        Command::Fit { .. } => "fit to printer",
         Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
@@ -534,6 +538,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Cut { .. } => "Cutting…",
         Command::Split { .. } => "Splitting by color…",
         Command::Connect { .. } => "Adding connectors…",
+        Command::Fit { .. } => "Cutting to fit…",
         Command::Rename { .. } => "Renaming…",
     }
 }
@@ -586,6 +591,67 @@ pub fn count(value: usize) -> String {
         out.push(digit);
     }
     out
+}
+
+pub const FIT_ABOUT: &str = "Cuts a model that is too big for your printer into pieces that each fit, with flat cuts. You can move the cuts before cutting.";
+pub const FIT_PRINTER: &str = "Printer";
+pub const FIT_FORGET: &str = "Forget this printer";
+pub const FIT_OWN: &str = "Add your own printer";
+pub const FIT_OWN_NAME: &str = "Name";
+pub const FIT_ACROSS: &str = "Across (X)";
+pub const FIT_DEEP: &str = "Front to back (Y)";
+pub const FIT_HIGH: &str = "Up (Z)";
+pub const FIT_KEEP: &str = "Keep this printer";
+pub const FIT_MARGIN: &str = "Margin";
+pub const FIT_MARGIN_HINT: &str =
+    "Taken off each size of the build space, so pieces don't go right to its edge.";
+pub const FIT_CUTS: &str = "Cuts";
+pub const FIT_NO_SPACE: &str =
+    "The margin leaves no space on this printer. Choose a smaller margin.";
+pub const FIT_MEASURING: &str = "Measuring the pieces…";
+pub const FIT_FITS: &str = "The model fits on this printer as it is. Turn it on the plate if it doesn't fit the way it stands.";
+pub const FIT_ALL_FIT: &str =
+    "Every part fits on this printer, each on its own or with the parts it is grouped with.";
+pub const FIT_TOO_BIG_UNCUT: &str =
+    "The model is too big for this printer. Add a cut, or press Suggest cuts.";
+pub const FIT_MOVE_HINT: &str = "Where the cut goes along this axis. Drag to move it.";
+pub const FIT_REMOVE: &str = "Remove";
+pub const FIT_REMOVE_HINT: &str = "Take this cut away";
+pub const FIT_ADD: &str = "Add a cut across";
+pub const FIT_SUGGEST: &str = "Suggest cuts";
+pub const FIT_NUMBERS: &str = "Engrave matching numbers";
+pub const FIT_NUMBERS_HINT: &str = "Both faces of each cut get the same number, 0.6 mm deep, so you know which pieces go together. The dot is at the bottom right.";
+pub const FIT_CONNECTORS: &str = "Add connectors";
+pub const FIT_CUT_BUTTON: &str = "Cut to fit";
+
+pub fn fit_cut(number: usize, axis: &str) -> String {
+    format!("Cut {number}, across {axis}")
+}
+
+pub fn fit_pieces(count: usize, too_big: usize) -> String {
+    match too_big {
+        0 => format!("{count} pieces. Every piece fits."),
+        1 => format!("{count} pieces. 1 is too big:"),
+        _ => format!("{count} pieces. {too_big} are too big:"),
+    }
+}
+
+pub fn fit_too_big(number: usize, size: &str) -> String {
+    format!("Piece {number} is {size}, too big for this printer.")
+}
+
+/// The peg that the fit tool uses, from the connectors tool.
+pub fn fit_peg(peg: &Peg, unit: Unit) -> String {
+    let shape = match peg.shape {
+        PegShape::Round => "Round",
+        PegShape::Triangle => "Triangle",
+        PegShape::Rectangle => "Rectangle",
+    };
+    format!(
+        "{shape} pegs, {} wide, in holes {} deep. Change them in Connectors. Faces without room get none.",
+        unit.length(peg.width),
+        unit.length(peg.depth)
+    )
 }
 
 #[cfg(test)]

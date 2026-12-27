@@ -10,6 +10,7 @@ use crate::brush::{Dab, stroke};
 use crate::color::{FillArea, PaletteChange, Target, fill};
 use crate::connect::{ConnectError, Peg, connect};
 use crate::cut::{CutError, Plane, cut};
+use crate::fit::{FitCut, fit};
 use crate::model::{Mesh, Model, Part, Placement};
 use crate::paint::{FilamentNumber, Paint};
 use crate::progress::{Cancelled, Progress, expect_memory};
@@ -66,6 +67,17 @@ pub enum Command {
         /// Where the holes go, in the model's millimetres, on the plane.
         spots: Vec<[f64; 3]>,
         peg: Peg,
+    },
+    /// Cuts the whole model so that each piece fits a printer, and adds
+    /// numbers and connectors to the faces that go together.
+    Fit {
+        cuts: Vec<FitCut>,
+        /// Positions in [`Model::parts`] of the parts to cut.
+        parts: Vec<usize>,
+        /// Engrave the same number on both faces of each cut.
+        numbers: bool,
+        /// Add connectors of this kind to each pair of faces.
+        peg: Option<Peg>,
     },
     /// Makes a closed part of one color area, or of every color of some
     /// parts. Patches smaller than `merge_below` square millimetres take the
@@ -204,6 +216,14 @@ impl Command {
                 ConnectError::BreaksThrough => EditError::BreaksThrough,
                 ConnectError::Overlap => EditError::Overlap,
             }),
+            Self::Fit {
+                cuts,
+                parts,
+                numbers,
+                peg,
+            } => fit(model, cuts, parts, *numbers, peg.as_ref(), progress)
+                .map(|(model, _)| model)
+                .map_err(crate::fit::FitError::into_edit),
             Self::Rename { part, name } => {
                 let mut model = model.clone();
                 if let Some(part) = model.parts.get_mut(*part) {

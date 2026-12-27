@@ -314,7 +314,7 @@ impl Bounds {
         std::array::from_fn(|axis| self.min[axis] / 2.0 + self.max[axis] / 2.0)
     }
 
-    fn union(self, other: Self) -> Self {
+    pub(crate) fn union(self, other: Self) -> Self {
         Self {
             min: std::array::from_fn(|axis| self.min[axis].min(other.min[axis])),
             max: std::array::from_fn(|axis| self.max[axis].max(other.max[axis])),

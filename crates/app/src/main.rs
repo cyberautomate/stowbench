@@ -11,6 +11,7 @@ mod check_panel;
 mod connect;
 mod crash;
 mod cut;
+mod fit;
 mod leave;
 mod paint;
 mod rebuild;

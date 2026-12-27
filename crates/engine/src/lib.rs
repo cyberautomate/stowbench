@@ -12,6 +12,7 @@ mod connect;
 mod cut;
 mod edit;
 mod fill;
+mod fit;
 mod model;
 mod obj;
 mod open;
@@ -37,6 +38,10 @@ pub use connect::{
 };
 pub use cut::Plane;
 pub use edit::{Amount, Command, EditError, History, Piece, estimate_rebuild, simplify_model};
+pub use fit::{
+    FitCut, FitPiece, FitReport, MARGIN, NUMBER_DEPTH, PRINTERS, PrinterSpace, fit_model, fits_in,
+    pieces, suggest_cuts, too_big, usable,
+};
 pub use model::{Bounds, Mesh, Model, Part, Placement, Printer, Slicer};
 pub use open::{FileType, Note, OPENS, OpenError, Opened, open_file, open_file_with};
 pub use paint::{Filament, FilamentNumber, Paint, PaintBlock};
