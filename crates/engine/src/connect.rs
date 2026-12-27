@@ -194,15 +194,9 @@ pub fn best_spots(model: &Model, joint: &Joint, peg: &Peg, most: usize) -> Vec<P
     let (part_a, part_b) = (a, b);
     let normal = joint.plane.normal;
     let offset = dot(normal, joint.plane.point);
-    let face_of = |part: &Part, normal: Point, offset: f64| {
-        flat_faces(part)
-            .into_iter()
-            .filter(|face| dot(face.normal, normal) > 0.999 && (face.offset - offset).abs() < 0.05)
-            .max_by(|x, y| x.area.total_cmp(&y.area))
-    };
     let (Some(a), Some(b)) = (
-        face_of(a, normal, offset),
-        face_of(b, scale(normal, -1.0), -offset),
+        face_on(a, normal, offset),
+        face_on(b, scale(normal, -1.0), -offset),
     ) else {
         return Vec::new();
     };
@@ -274,6 +268,32 @@ pub fn best_spots(model: &Model, joint: &Joint, peg: &Peg, most: usize) -> Vec<P
     chosen.into_iter().map(|spot| a.frame.place(spot)).collect()
 }
 
+/// The spot on a joint with the most room, placed in the model, and how far
+/// it is from the nearest edge of either face.
+pub(crate) fn roomiest(model: &Model, joint: &Joint) -> Option<(Point, f64)> {
+    let [Some(a), Some(b)] = joint.parts.map(|index| model.parts.get(index)) else {
+        return None;
+    };
+    let normal = joint.plane.normal;
+    let offset = dot(normal, joint.plane.point);
+    let a = face_on(a, normal, offset)?;
+    let b = face_on(b, scale(normal, -1.0), -offset)?;
+    let shared = Shared::new(&a, &b);
+    shared
+        .rooms()
+        .into_iter()
+        .max_by(|x, y| x.1.total_cmp(&y.1))
+        .map(|(spot, room)| (a.frame.place(spot), room))
+}
+
+/// The largest flat face of a part on a plane.
+fn face_on(part: &Part, normal: Point, offset: f64) -> Option<FlatFace> {
+    flat_faces(part)
+        .into_iter()
+        .filter(|face| dot(face.normal, normal) > 0.999 && (face.offset - offset).abs() < 0.05)
+        .max_by(|x, y| x.area.total_cmp(&y.area))
+}
+
 /// How many spots [`best_spots`] tries before it gives up.
 const MOST_TRIES: usize = 24;
 
@@ -323,6 +343,7 @@ fn flat_faces(part: &Part) -> Vec<FlatFace> {
     // Rounding can put a face on both sides of a step, so planes that are
     // nearly the same are joined. Only the larger ones can matter.
     let mut groups: Vec<(Point, f64, f64, Vec<u32>)> = Vec::new();
+    let mut nearby: FxHashMap<[i64; 4], Vec<usize>> = FxHashMap::default();
     for list in planes.into_values() {
         let area: f64 = list.iter().map(|&at| facing[at as usize].1).sum();
         if area < SMALLEST_FACE / 8.0 {
@@ -333,15 +354,49 @@ fn flat_faces(part: &Part) -> Vec<FlatFace> {
             add(sum, scale(each, area))
         }));
         let offset = dot(normal, points[triangles[list[0] as usize][0] as usize]);
-        match groups
-            .iter_mut()
-            .find(|(n, o, _, _)| dot(*n, normal) > 0.9999 && (o - offset).abs() < 0.02)
-        {
-            Some(group) => {
+        // Only groups in nearby cells of a coarser rounding can be the same
+        // plane, so a model with many small planes stays quick.
+        let coarse = [
+            (normal[0] * 50.0).round() as i64,
+            (normal[1] * 50.0).round() as i64,
+            (normal[2] * 50.0).round() as i64,
+            (offset * 10.0).round() as i64,
+        ];
+        let mut same = None;
+        'search: for d0 in -1..=1 {
+            for d1 in -1..=1 {
+                for d2 in -1..=1 {
+                    for d3 in -1..=1 {
+                        let key = [
+                            coarse[0] + d0,
+                            coarse[1] + d1,
+                            coarse[2] + d2,
+                            coarse[3] + d3,
+                        ];
+                        let Some(near) = nearby.get(&key) else {
+                            continue;
+                        };
+                        if let Some(&found) = near.iter().find(|&&g| {
+                            let (n, o, _, _) = &groups[g];
+                            dot(*n, normal) > 0.9999 && (o - offset).abs() < 0.02
+                        }) {
+                            same = Some(found);
+                            break 'search;
+                        }
+                    }
+                }
+            }
+        }
+        match same {
+            Some(found) => {
+                let group = &mut groups[found];
                 group.2 += area;
                 group.3.extend(list);
             }
-            None => groups.push((normal, offset, area, list)),
+            None => {
+                nearby.entry(coarse).or_default().push(groups.len());
+                groups.push((normal, offset, area, list));
+            }
         }
     }
     let mut faces = Vec::new();
@@ -601,6 +656,29 @@ pub(crate) fn cut_holes(
     spots: &[Point],
     peg: &Peg,
 ) -> Result<Part, ConnectError> {
+    let model_frame = Frame::new(plane.point, plane.normal);
+    let outline = peg.outline(peg.clearance);
+    let shapes: Vec<Vec<Point>> = spots
+        .iter()
+        .map(|&spot| {
+            let middle = model_frame.flat(spot);
+            outline
+                .iter()
+                .map(|&[x, y]| model_frame.place([middle[0] + x, middle[1] + y]))
+                .collect()
+        })
+        .collect();
+    cut_shapes(part, plane, &shapes, peg.depth)
+}
+
+/// Cuts holes of any convex shape into a flat face of a part, `depth` deep.
+/// Each shape is a loop of points on `plane`, placed in the model.
+pub(crate) fn cut_shapes(
+    part: &Part,
+    plane: Plane,
+    shapes: &[Vec<Point>],
+    depth: f64,
+) -> Result<Part, ConnectError> {
     let to_model = part.placement;
     let to_part = inverse(&to_model);
     let mesh = &part.mesh;
@@ -682,16 +760,10 @@ pub(crate) fn cut_holes(
     }
     // The holes, laid flat. Each is made in the model and moved into the
     // part, so a part that is stretched still gets a hole of the right size.
-    let model_frame = Frame::new(plane.point, plane.normal);
     let wall = THINNEST_WALL / scale_of;
     let mut holes: Vec<Vec<Point>> = Vec::new();
-    for &spot in spots {
-        let middle = model_frame.flat(spot);
-        let hole: Vec<Point> = peg
-            .outline(peg.clearance)
-            .iter()
-            .map(|&[x, y]| apply(&to_part, model_frame.place([middle[0] + x, middle[1] + y])))
-            .collect();
+    for shape in shapes {
+        let hole: Vec<Point> = shape.iter().map(|&p| apply(&to_part, p)).collect();
         let flat: Vec<Flat> = hole.iter().map(|&p| frame.flat(p)).collect();
         let is_inside = flat.iter().all(|&spot| inside(&outlines, spot));
         let is_clear = flat.iter().enumerate().all(|(k, &p)| {
@@ -810,12 +882,11 @@ pub(crate) fn cut_holes(
         });
     }
     // The walls and floor of each hole.
-    let down = scale(
-        unit(sub(
-            apply(&to_part, sub(plane.point, plane.normal)),
-            apply(&to_part, plane.point),
-        )),
-        peg.depth / scale_of,
+    // Straight into the face in the model, `depth` deep there, also when the
+    // part is stretched more one way than another.
+    let down = sub(
+        apply(&to_part, sub(plane.point, scale(unit(plane.normal), depth))),
+        apply(&to_part, plane.point),
     );
     let mut hole_triangles: Vec<[u32; 3]> = Vec::new();
     for ring in &hole_rings {

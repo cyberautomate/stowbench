@@ -17,6 +17,7 @@ use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
 use crate::connect::{ConnectAsk, ConnectTool, TEST_CLEARANCES};
 use crate::cut::{CutAsk, CutTool};
+use crate::fit::{FitAsk, FitTool};
 use crate::leave::{self, Leaving, Next, Step};
 use crate::paint::{PaintTool, PaletteStep, swatch};
 use crate::rebuild::RebuildTool;
@@ -51,6 +52,7 @@ enum Tool {
     Cut,
     Split,
     Connect,
+    Fit,
 }
 
 pub struct StowBench {
@@ -64,6 +66,7 @@ pub struct StowBench {
     cut: CutTool,
     split: SplitTool,
     connect: ConnectTool,
+    fit: FitTool,
     /// The part whose name can be changed in the list of parts.
     chosen_part: Option<usize>,
     /// What is in the name box while the person types there.
@@ -126,6 +129,7 @@ impl StowBench {
             cut: CutTool::default(),
             split: SplitTool::default(),
             connect: ConnectTool::default(),
+            fit: FitTool::load(context.storage),
             chosen_part: None,
             part_name: None,
             check: CheckPanel::default(),
@@ -334,6 +338,7 @@ impl StowBench {
             (Tool::Cut, text::TOOL_CUT),
             (Tool::Split, text::TOOL_SPLIT),
             (Tool::Connect, text::TOOL_CONNECT),
+            (Tool::Fit, text::TOOL_FIT),
         ] {
             ui.selectable_value(&mut self.tool, tool, name);
         }
@@ -509,6 +514,17 @@ impl StowBench {
                 None => {}
             });
         }
+        if self.tool == Tool::Fit {
+            ui.add_space(16.0);
+            let peg = *self.connect.peg();
+            ui.add_enabled_ui(!is_opening, |ui| {
+                match self.fit.show(ui, model, unit, &peg) {
+                    Some(FitAsk::Fit(command)) => asked.change = Some(command),
+                    Some(FitAsk::Repair) => self.tool = Tool::Repair,
+                    None => {}
+                }
+            });
+        }
         if self.tool == Tool::Split {
             ui.add_space(16.0);
             ui.add_enabled_ui(!is_opening, |ui| match self.split.show(ui, model, unit) {
@@ -640,6 +656,9 @@ impl StowBench {
                     self.check.draw(ui, rect, model, to_screen * to_camera);
                     if self.tool == Tool::Cut && model.changing().is_none() {
                         self.cut.draw(ui, rect, model, to_screen * to_camera);
+                    }
+                    if self.tool == Tool::Fit && model.changing().is_none() {
+                        self.fit.draw(ui, rect, model, to_screen * to_camera);
                     }
                     if self.tool == Tool::Connect && model.changing().is_none() {
                         self.connect.draw(ui, rect, model, to_screen * to_camera);
@@ -1100,6 +1119,7 @@ impl eframe::App for StowBench {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.settings.save(storage);
+        self.fit.save(storage);
     }
 
     /// Only the choices in [`Settings`] are worth keeping.

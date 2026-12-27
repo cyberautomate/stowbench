@@ -381,14 +381,34 @@ A part that is placed with a scale still gets holes of the right size: the hole 
 
 *Ticket: [split a large model to fit](https://github.com/cyberautomate/stowbench/issues/30)*
 
-**What you do:** choose your printer, or type its build space.
+**What you do:** choose **Fit to printer**, then your printer. StowBench suggests cuts at once. Move a cut by dragging its position, take one away, or add one across X, Y or Z. **Suggest cuts** starts again. Choose whether to engrave numbers and add connectors, then press **Cut to fit**. It is one step that **Undo** takes back.
 
 **What happens:**
 
-1. The build space is reduced by a safety margin.
-2. StowBench suggests flat cuts so that each piece fits, using as few cuts as it can.
-3. You can move the cuts. The app warns you if a piece becomes too big.
-4. Partner faces are engraved with the same number, so you know what goes where.
-5. Connectors can be added in the same step.
+1. **The space.** The printer's build space, less the margin (5 mm off each size to start), is the space each piece must fit in. A piece may be turned on the plate, so it fits if its sizes, smallest to largest, are no more than the space's sizes, smallest to largest.
+2. **What needs cutting.** A slicer keeps the parts of a group together, so StowBench looks at each group as a whole. Only the parts of groups that don't fit are cut. If every group fits, the panel says so and nothing is cut. That is also what you see after cutting, because each piece becomes a group of its own.
+3. **Suggested cuts.** The cuts are flat and square to the axes. For each of the six ways a piece can be turned on the printer, StowBench counts how many pieces are needed along each axis: the model's size divided by the space's size, rounded up. The way with the fewest pieces wins, then the one with the fewest cuts, then the one that keeps the model's up as the printer's up. The pieces along an axis are all the same size.
+4. **Checking the pieces.** Whenever a cut moves, StowBench measures each piece again: the parts of one group between the same cuts, by the triangles inside them, cut off at the cuts. A piece that is too big is named in the panel with its size and drawn with a red box. You can still cut, but that piece won't fit.
+5. **Cutting.** Each cut is made with the [plane cut](#cut), one after another. Pieces are named after their part, such as "Dragon piece 1".
+6. **Connectors.** If chosen, each pair of faces that a cut leaves gets pegs, two on a large face and one on a small one, placed the way **Choose places** in Connectors places them, with the peg set in Connectors. A face without room gets none.
+7. **Numbers.** If chosen, both faces of each cut get the same number, 0.6 mm deep, so you know which pieces go together. Numbers count from one end of the model to the other. They are drawn with seven straight strokes, like a digital clock, and end in a dot at the bottom right, so a 6 can't be read as an upside-down 9. Each number reads the right way when you look at its face from outside, with up being the model's up, or its back for a face that lies flat. It goes where the face has most room once the pegs are in, from 5 mm to 12 mm tall. A face too small for a 5 mm number gets none. The strokes are cut like connector holes, so nothing changes beyond the face.
 
-Printer sizes come with the app, because it never downloads anything.
+**Printers:** these come with the app, with the build space their makers give on their own pages (checked on 2026-12-27). For a printer with two nozzles, it is the space both reach.
+
+| Printer | Across × front to back × up (mm) |
+|---|---|
+| Bambu Lab A1 mini | 180 × 180 × 180 |
+| Bambu Lab A1 | 256 × 256 × 256 |
+| Bambu Lab P1S, P1P, X1 Carbon | 256 × 256 × 256 |
+| Bambu Lab H2D (both nozzles) | 325 × 320 × 325 |
+| Creality Ender-3 V3 SE | 220 × 220 × 250 |
+| Creality K1C | 220 × 220 × 250 |
+| Creality K1 Max | 300 × 300 × 300 |
+| Elegoo Neptune 4 Pro | 225 × 225 × 265 |
+| Prusa MINI+ | 180 × 180 × 180 |
+| Prusa MK4S | 250 × 210 × 220 |
+| Prusa CORE One | 250 × 220 × 270 |
+| Prusa CORE One L | 300 × 300 × 330 |
+| Prusa XL | 360 × 360 × 360 |
+
+Under **Add your own printer**, type a name and the three sizes, and press **Keep this printer**. Your printers, and the one you chose last, are kept in the app's settings file. Printer sizes come with the app, because it never downloads anything.

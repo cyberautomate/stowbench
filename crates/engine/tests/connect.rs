@@ -214,3 +214,23 @@ fn the_clearance_test_has_a_hole_for_each_clearance() {
         "{solid} {holes} {plate}"
     );
 }
+
+#[test]
+fn a_part_stretched_one_way_gets_holes_of_the_right_depth() {
+    let mut old = cut_box(20.0, 10.0);
+    // Three times as tall, so the holes go along the stretch.
+    for part in &mut old.parts {
+        part.placement = Placement([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 3.0, 0.0],
+        ]);
+    }
+    let new = connect(&old, vec![[10.0, 10.0, 30.0]], Peg::default()).unwrap();
+    check(&new);
+    let hole = round_area(2.5 + CLEARANCE) * 5.0;
+    for part in 0..2 {
+        let lost = volume(&old, part) - volume(&new, part);
+        assert!((lost - hole).abs() < 0.5, "part {part}: {lost}");
+    }
+}

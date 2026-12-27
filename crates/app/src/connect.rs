@@ -60,6 +60,11 @@ impl Default for ConnectTool {
 }
 
 impl ConnectTool {
+    /// The peg set in the panel.
+    pub fn peg(&self) -> &Peg {
+        &self.peg
+    }
+
     /// The joint chosen, once the joints are found.
     fn joint(&self) -> Option<Joint> {
         let found = self.found.as_ref()?;
