@@ -17,6 +17,8 @@ use crate::model::{Mesh, Model, Part};
 use crate::paint::{FilamentNumber, Paint};
 use crate::progress::{Cancelled, Progress};
 
+mod shell;
+
 type Point = [f64; 3];
 type Color = Option<FilamentNumber>;
 
@@ -911,30 +913,35 @@ impl Solid {
             SplitWay::Through => {
                 for group in group_loops(&self.points, &loops, self.size) {
                     let base = (self.points.len() + new_points.len()) as u32;
-                    let (points, triangles) =
-                        face_across(&self.points, &group, base).ok_or(SplitError::Crossing)?;
+                    let (points, triangles) = face_across(&self.points, &group, base)
+                        .or_else(|| straightened(&self.points, &group, base))
+                        .ok_or(SplitError::Crossing)?;
                     new_points.extend(points);
                     faces.extend(triangles);
                 }
             }
             SplitWay::Inlay { depth } => {
-                (new_points, faces) = self.inlay(area, &loops, depth)?;
+                // An area that faces mostly one way is moved straight that
+                // way, which gives straight walls that are easy to print. If
+                // that crosses something, the inside is built from cubes.
+                let first = self.points.len();
+                if let Some(straight) = self.moved(area, &loops, depth) {
+                    self.points.extend(straight.0.iter().copied());
+                    let slack = self.slack(&loops);
+                    let crosses = self.crosses(&straight.1, &loops, first, slack);
+                    self.points.truncate(first);
+                    if !crosses {
+                        (new_points, faces) = straight;
+                    }
+                }
+                if faces.is_empty() {
+                    (new_points, faces) = self.inlay(area, &loops, depth)?;
+                }
             }
         }
         let before = self.points.len();
         self.points.extend(new_points);
-        let rims: Vec<f64> = loops
-            .iter()
-            .flat_map(|ring| {
-                (0..ring.len()).map(|k| {
-                    distance(
-                        self.points[ring[k] as usize],
-                        self.points[ring[(k + 1) % ring.len()] as usize],
-                    )
-                })
-            })
-            .collect();
-        let slack = 2.0 * rims.iter().sum::<f64>() / rims.len().max(1) as f64;
+        let slack = self.slack(&loops);
         let piece: Vec<[u32; 3]> = area
             .iter()
             .map(|&at| self.triangles[at as usize])
@@ -983,16 +990,34 @@ impl Solid {
         Ok(piece)
     }
 
-    /// An inlay: the area is copied `depth` inwards, along the direction it
-    /// faces on average, and joined to the copy by walls along its edges. A
-    /// copy that is only moved can't fold over itself. Returns the new points
-    /// and the faces that close the area.
-    fn inlay(
+    /// How far a face may bend right beside the edge of an area: twice the
+    /// length of its sides on average.
+    fn slack(&self, loops: &[Vec<u32>]) -> f64 {
+        let rims: Vec<f64> = loops
+            .iter()
+            .flat_map(|ring| {
+                (0..ring.len()).map(|k| {
+                    distance(
+                        self.points[ring[k] as usize],
+                        self.points[ring[(k + 1) % ring.len()] as usize],
+                    )
+                })
+            })
+            .collect();
+        2.0 * rims.iter().sum::<f64>() / rims.len().max(1) as f64
+    }
+
+    /// An area that faces mostly one way, copied `depth` inwards the other
+    /// way, and joined to the copy by walls along its edges. `None` for an
+    /// area that faces many ways, such as a band round a box. The copy can't
+    /// fold, but its walls can cross the area where it is steep, so this must
+    /// be checked.
+    fn moved(
         &self,
         area: &[u32],
         loops: &[Vec<u32>],
         depth: f64,
-    ) -> Result<(Vec<Point>, Vec<[u32; 3]>), SplitError> {
+    ) -> Option<(Vec<Point>, Vec<[u32; 3]>)> {
         let mut facing = [0.0; 3];
         let mut surface = 0.0;
         for &at in area {
@@ -1001,23 +1026,16 @@ impl Solid {
             facing = add(facing, across);
             surface += length_of(across);
         }
-        // An area that faces mostly one way is moved that way, so its copy
-        // can't fold. One that faces many ways, such as a stripe round a ball,
-        // has no one direction: each point moves along the way the surface
-        // faces there.
-        let inwards: Box<dyn Fn(u32) -> Point> = if length_of(facing) >= 0.5 * surface {
-            let inwards = scale(unit(facing), -depth);
-            Box::new(move |_| inwards)
-        } else {
-            let inwards = self.inwards(area);
-            Box::new(move |corner| scale(inwards.get(&corner).copied().unwrap_or([0.0; 3]), depth))
-        };
+        if length_of(facing) < 0.5 * surface {
+            return None;
+        }
+        let inwards = scale(unit(facing), -depth);
         let base = self.points.len() as u32;
         let mut copy_of: FxHashMap<u32, u32> = FxHashMap::default();
         let mut new_points = Vec::new();
         let mut copy = |corner: u32, new_points: &mut Vec<Point>| -> u32 {
             *copy_of.entry(corner).or_insert_with(|| {
-                new_points.push(add(self.points[corner as usize], inwards(corner)));
+                new_points.push(add(self.points[corner as usize], inwards));
                 base + new_points.len() as u32 - 1
             })
         };
@@ -1034,48 +1052,29 @@ impl Solid {
                 faces.push([b, a2, b2]);
             }
         }
-        Ok((new_points, faces))
+        Some((new_points, faces))
     }
 
-    /// How each point of the area moves inwards, by one unit of depth. The
-    /// sides that meet at a point are kept a unit apart from their copies,
-    /// as a mitre: where two flat sides meet at a right angle, the point
-    /// moves along the diagonal, by the square root of two.
-    fn inwards(&self, area: &[u32]) -> FxHashMap<u32, Point> {
-        // The different ways the triangles round each point face.
-        let mut facings: FxHashMap<u32, Vec<Point>> = FxHashMap::default();
-        for &at in area {
-            let triangle = self.triangles[at as usize];
-            let [a, b, c] = triangle.map(|corner| self.points[corner as usize]);
-            let facing = unit(cross(sub(b, a), sub(c, a)));
-            if length_of(facing) == 0.0 {
-                continue;
-            }
-            for corner in triangle {
-                let list = facings.entry(corner).or_default();
-                if !list.iter().any(|&other| dot(other, facing) > 0.999) {
-                    list.push(facing);
-                }
-            }
-        }
-        facings
-            .into_iter()
-            .map(|(corner, list)| {
-                let mean = scale(
-                    list.iter().fold([0.0; 3], |sum, &facing| add(sum, facing)),
-                    1.0 / list.len() as f64,
-                );
-                let square = dot(mean, mean);
-                // A sharp edge would send the point far away. Its copy is
-                // kept nearer, and the check for crossing has the last word.
-                let stretch = if square > 1.0 / 9.0 {
-                    1.0 / square
-                } else {
-                    3.0 / square.sqrt()
-                };
-                (corner, scale(mean, -stretch))
-            })
-            .collect()
+    /// An inlay: the area made `depth` thick, with an inner side built from a
+    /// grid of cubes, which can't fold. Returns the new points and the faces
+    /// that close the area.
+    fn inlay(
+        &self,
+        area: &[u32],
+        loops: &[Vec<u32>],
+        depth: f64,
+    ) -> Result<(Vec<Point>, Vec<[u32; 3]>), SplitError> {
+        shell::inner_side(
+            &self.points,
+            &self.triangles,
+            &self.is_left,
+            area,
+            loops,
+            depth,
+            self.points.len() as u32,
+            &Progress::default(),
+        )?
+        .ok_or(SplitError::Crossing)
     }
 
     /// The edges of an area, as closed loops that go round it the same way
@@ -1701,6 +1700,108 @@ fn face_across(
         *point = add(*point, scale(up, height));
     }
     Some((new_points, triangles))
+}
+
+/// Rounds of smoothing that straighten a jagged loop.
+const STRAIGHTENING: usize = 8;
+
+/// A face across loops that can't be laid flat as they are: where a painted
+/// edge steps up a steep wall, its points land on each other or turn back
+/// when seen along the face. The face is built across straightened copies of
+/// the loops instead, a little inside them, and a strip joins each loop to
+/// its copy. Only the face's own points move; the model's stay where they are.
+fn straightened(
+    points: &[Point],
+    loops: &[&[u32]],
+    base: u32,
+) -> Option<(Vec<Point>, Vec<[u32; 3]>)> {
+    let outer = loops[0];
+    let at = |ring: &[u32], k: usize| points[ring[k % ring.len()] as usize];
+    let mut up = [0.0; 3];
+    for k in 0..outer.len() {
+        up = add(up, cross(at(outer, k), at(outer, k + 1)));
+    }
+    let up = unit(up);
+    let middle = scale(
+        (0..outer.len()).fold([0.0; 3], |sum, k| add(sum, at(outer, k))),
+        1.0 / outer.len() as f64,
+    );
+    let (u, v) = across(up);
+    // Seen along `up`, the loops go round the face anticlockwise, so the
+    // face is on their left.
+    let mut new_points: Vec<Point> = Vec::new();
+    let mut copies: Vec<Vec<u32>> = Vec::new();
+    for ring in loops {
+        let count = ring.len();
+        let average = (0..count)
+            .map(|k| distance(at(ring, k), at(ring, k + 1)))
+            .sum::<f64>()
+            / count.max(1) as f64;
+        let mut flat: Vec<Point> = (0..count)
+            .map(|k| {
+                let d = sub(at(ring, k), middle);
+                [dot(d, u), dot(d, v), dot(d, up)]
+            })
+            .collect();
+        for _ in 0..STRAIGHTENING {
+            flat = (0..count)
+                .map(|k| {
+                    let before = flat[(k + count - 1) % count];
+                    let after = flat[(k + 1) % count];
+                    scale(add(add(before, after), scale(flat[k], 2.0)), 0.25)
+                })
+                .collect();
+        }
+        let gap = 0.5 * average;
+        let mut kept: Vec<Point> = Vec::new();
+        let apart = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
+        for k in 0..count {
+            let way = sub(flat[(k + 1) % count], flat[(k + count - 1) % count]);
+            let length = way[0].hypot(way[1]);
+            if length == 0.0 {
+                continue;
+            }
+            let left = [-way[1] / length, way[0] / length, 0.0];
+            let point = add(flat[k], scale(left, gap));
+            if kept.last().is_none_or(|&last| apart(last, point) >= gap) {
+                kept.push(point);
+            }
+        }
+        while kept.len() > 3 && apart(kept[0], kept[kept.len() - 1]) < gap {
+            kept.pop();
+        }
+        if kept.len() < 3 {
+            return None;
+        }
+        let mut copy = Vec::with_capacity(kept.len());
+        for [x, y, h] in kept {
+            copy.push(base + new_points.len() as u32);
+            new_points.push(add(
+                middle,
+                add(add(scale(u, x), scale(v, y)), scale(up, h)),
+            ));
+        }
+        copies.push(copy);
+    }
+    // Numbered as they will be, after the new points of other faces.
+    let mut all = points.to_vec();
+    all.resize(base as usize, [0.0; 3]);
+    all.extend(new_points.iter().copied());
+    let refs: Vec<&[u32]> = copies.iter().map(Vec::as_slice).collect();
+    let (face_points, mut faces) = face_across(&all, &refs, base + new_points.len() as u32)?;
+    drop(all);
+    new_points.extend(face_points);
+    let point = |corner: u32| {
+        if corner >= base {
+            new_points[(corner - base) as usize]
+        } else {
+            points[corner as usize]
+        }
+    };
+    for (ring, copy) in loops.iter().zip(&copies) {
+        faces.extend(shell::strip(ring, copy, &point));
+    }
+    Some((new_points, faces))
 }
 
 /// Where two triangles go through each other, if they do.

@@ -10,7 +10,7 @@
 2. Choose **Split by color**.
 3. Choose how the inside is shaped:
    - **Through cut:** a smooth face across the edge of each color, so each color is solid. Best for hats, raised letters and stripes.
-   - **Inlay:** each color becomes a piece of even thickness, **Inlay depth** deep, that drops into a pocket. Best for colors on flat or hollow surfaces.
+   - **Inlay:** each color becomes a piece of even thickness, **Inlay depth** deep, that drops into a pocket. Best for colors on flat or hollow surfaces, and for bands and stripes round a part.
 4. If the panel lists patches too small to print, press **Give them the color around them first**.
 5. Press **Split every color**, or click one color on the model to split off only that area.
 
