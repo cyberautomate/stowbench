@@ -60,4 +60,4 @@ Both make closed parts. The through cut makes three parts: a bowl-shaped color p
 
 Make the **through cut the default**, and offer the **inlay as an option** with a depth to set. StowBench can suggest the inlay when a through cut would make a color part that is mostly hidden, as with the stripe. Build the inlay's shell from a grid of cubes rather than by copying the surface, so that it can't fold.
 
-The owner decides in [the decision ticket](https://github.com/cyberautomate/stowbench/issues/7).
+The owner chose this on 2026-12-27, in [the decision ticket](https://github.com/cyberautomate/stowbench/issues/7).
