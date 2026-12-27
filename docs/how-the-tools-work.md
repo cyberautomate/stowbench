@@ -325,7 +325,7 @@ Later tools build on the cut: connectors put pegs in the cut faces of two partne
 - **Through cut:** a smooth face is stretched across the outline of the color, a bit like a soap film across a wire loop. It divides the model into solid parts. This suits large areas such as a hat.
 - **Inlay:** the color is cut to a depth you set, and fits into a pocket. This suits logos, eyes and stripes.
 
-**Not decided yet:** [which method is the default](https://github.com/cyberautomate/stowbench/issues/7). A prototype will test both on difficult models first.
+**Decided:** the through cut is the default, and the inlay is an option with a depth you set. StowBench suggests the inlay when a through cut would hide most of a color inside the model, as with a stripe round a ball. The inlay's shell is built from a grid of small cubes, so it can't fold over itself. *([The decision](https://github.com/cyberautomate/stowbench/issues/7), and [the prototype](research/color-split-prototype.md) that tried both on five difficult models)*
 
 ## Connectors
 
