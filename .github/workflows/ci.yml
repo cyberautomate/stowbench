@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+    # A version tag, such as v0.1.0, also makes a draft release.
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -43,19 +45,43 @@ jobs:
       - name: Measure the speed
         shell: pwsh
         run: ./scripts/speed-test.ps1
+      - name: Get the packaging tools
+        shell: pwsh
+        run: ./scripts/packaging-tools.ps1
+      - name: Make the installer and the portable zip
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - name: Install, start and uninstall
+        shell: pwsh
+        run: ./scripts/install-test.ps1
       - name: Keep the app
         uses: actions/upload-artifact@v7
         with:
           name: stowbench-windows
-          path: |
-            target/release/stowbench.exe
-            samples/*.stl
-            LICENSE
+          path: dist/*.*
           if-no-files-found: error
-      - name: Keep the picture
+      - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: smoke-test-picture
-          path: smoke-test.png
+          path: "*-test.png"
           if-no-files-found: ignore
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: stowbench-windows
+          path: dist
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/draft-release.sh

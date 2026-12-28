@@ -4,6 +4,12 @@ StowBench changes the files that 3D printers print from. It does not print or sl
 
 StowBench never uses the internet. Your models stay on your computer.
 
+## Install it
+
+Download StowBench from the project's releases page. Take the installer (`StowBench-<version>-setup.exe`) to add it to the Start menu, or the portable zip to run it from a folder without installing. It needs Windows 10 or 11, 64-bit. If Windows says it protected your PC, choose **More info**, then **Run anyway**: the app is not signed yet, which the release page explains. Uninstall it from **Settings > Apps**; your models are never touched.
+
+StowBench can't tell you about new versions, because it never goes online. Watch the project's releases on GitHub to hear of them. **About** shows the version you have, and **Licenses of the libraries** lists the open source projects it is built with.
+
 ## Words you will meet
 
 - **Model:** the thing you print, as it is stored in a file.

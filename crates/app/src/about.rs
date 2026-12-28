@@ -8,6 +8,10 @@ use eframe::egui;
 
 use crate::{speed, text};
 
+/// The list of the libraries' licenses, made for a release. See
+/// `docs/release.md`.
+const LICENSES: &str = "licenses.html";
+
 /// Returns false if the person closed the window.
 pub fn show(context: &egui::Context) -> bool {
     let mut is_open = true;
@@ -25,6 +29,19 @@ pub fn show(context: &egui::Context) -> bool {
             .clicked()
         {
             open(OsStr::new(env!("CARGO_PKG_REPOSITORY")));
+        }
+        // Next to the app in a release. A build from source has none.
+        let licenses = std::env::current_exe()
+            .ok()
+            .and_then(|app| Some(app.parent()?.join(LICENSES)))
+            .filter(|file| file.exists());
+        if let Some(file) = licenses
+            && ui
+                .button(text::ABOUT_LICENSES)
+                .on_hover_text(text::opens_in_browser(&file.display().to_string()))
+                .clicked()
+        {
+            open(file.as_os_str());
         }
         let folder = eframe::storage_dir(text::APP_NAME).filter(|folder| folder.exists());
         if let Some(folder) = folder
