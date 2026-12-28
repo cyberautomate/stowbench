@@ -65,5 +65,6 @@ try {
     Write-Host "The model opened. The window title is '$title'"
 }
 finally {
-    if (-not $app.HasExited) { $app.Kill() }
+    # Wait until it has gone, so that its folder can be removed straight away.
+    if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
 }
