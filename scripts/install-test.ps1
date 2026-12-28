@@ -36,7 +36,7 @@ $installed = Get-ItemProperty $entry
 if ($installed.DisplayVersion -ne $version) { throw "Apps lists version '$($installed.DisplayVersion)'" }
 Write-Host "Installed in $folder, listed in Apps as $($installed.DisplayName) $($installed.DisplayVersion)"
 
-./scripts/smoke-test.ps1 -Program $program -Picture "install-test.png"
+./scripts/smoke-test.ps1 -Program $program -Shot "install-test.png"
 
 Write-Host "Uninstalling"
 $uninstaller = Join-Path $folder "unins000.exe"
@@ -58,6 +58,6 @@ Write-Host "Trying the portable zip"
 $portable = Join-Path $env:TEMP "StowBench portable test"
 if (Test-Path $portable) { Remove-Item $portable -Recurse -Force }
 Expand-Archive -Path "dist/StowBench-$version-portable.zip" -DestinationPath $portable
-./scripts/smoke-test.ps1 -Program (Join-Path $portable "StowBench\stowbench.exe") -Picture "portable-test.png"
+./scripts/smoke-test.ps1 -Program (Join-Path $portable "StowBench\stowbench.exe") -Shot "portable-test.png"
 Remove-Item $portable -Recurse -Force
 Write-Host "The installer and the portable zip work"

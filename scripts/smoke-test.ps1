@@ -1,11 +1,11 @@
 # Starts the release build with a sample model, checks that the window says the
 # model is open and that the model can be seen, and saves a picture of the
 # screen. Run from the project folder. -Program names another copy of the app,
-# such as an installed one, and -Picture where the picture goes.
+# such as an installed one, and -Shot where the picture goes.
 
 param(
     [string]$Program = "target/release/stowbench.exe",
-    [string]$Picture = "smoke-test.png"
+    [string]$Shot = "smoke-test.png"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,7 +29,7 @@ try {
     $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
     $graphics = [System.Drawing.Graphics]::FromImage($picture)
     $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-    $picture.Save((Join-Path $PWD $Picture))
+    $picture.Save((Join-Path $PWD $Shot))
 
     if ($title -notlike "knot.stl*") { throw "The model did not open. The window title was '$title'" }
     $app.Refresh()
