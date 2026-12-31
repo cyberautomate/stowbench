@@ -120,7 +120,8 @@ impl FitTool {
             .collect()
     }
 
-    fn space(&self) -> [f64; 3] {
+    /// The build space of the chosen printer.
+    pub fn space(&self) -> [f64; 3] {
         let printers = self.printers();
         printers
             .get(self.chosen)
@@ -291,6 +292,31 @@ impl FitTool {
     }
 
     fn printer_settings(&mut self, ui: &mut egui::Ui, unit: Unit) {
+        self.printer_choice(ui, unit);
+        let per_unit = unit.in_millimetres();
+        egui::Grid::new("margin").num_columns(2).show(ui, |ui| {
+            let label = ui.label(text::FIT_MARGIN);
+            let mut shown = self.margin / per_unit;
+            let value = egui::DragValue::new(&mut shown)
+                .range(0.0..=50.0 / per_unit)
+                .speed(0.1 / per_unit)
+                .max_decimals(if unit == Unit::Inches { 3 } else { 1 })
+                .suffix(format!(" {}", unit.symbol()));
+            if ui
+                .add(value)
+                .labelled_by(label.id)
+                .on_hover_text(text::FIT_MARGIN_HINT)
+                .changed()
+            {
+                self.margin = shown * per_unit;
+            }
+            ui.end_row();
+        });
+    }
+
+    /// The list of printers, and a way to add one's own. Arrange uses the
+    /// same printer.
+    pub fn printer_choice(&mut self, ui: &mut egui::Ui, unit: Unit) {
         let printers = self.printers();
         self.chosen = self.chosen.min(printers.len().saturating_sub(1));
         ui.label(RichText::new(text::FIT_PRINTER).strong());
@@ -354,24 +380,6 @@ impl FitTool {
                     self.new_name.clear();
                 }
             });
-        egui::Grid::new("margin").num_columns(2).show(ui, |ui| {
-            let label = ui.label(text::FIT_MARGIN);
-            let mut shown = self.margin / per_unit;
-            let value = egui::DragValue::new(&mut shown)
-                .range(0.0..=50.0 / per_unit)
-                .speed(0.1 / per_unit)
-                .max_decimals(if unit == Unit::Inches { 3 } else { 1 })
-                .suffix(format!(" {}", unit.symbol()));
-            if ui
-                .add(value)
-                .labelled_by(label.id)
-                .on_hover_text(text::FIT_MARGIN_HINT)
-                .changed()
-            {
-                self.margin = shown * per_unit;
-            }
-            ui.end_row();
-        });
     }
 
     /// The cuts, each with its position, and buttons to add, remove and

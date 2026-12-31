@@ -5,6 +5,7 @@
 
 mod about;
 mod app;
+mod arrange;
 mod brush;
 mod camera;
 mod check_panel;

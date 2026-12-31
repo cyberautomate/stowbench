@@ -57,12 +57,16 @@ pub const PAGES: &[(&str, &str)] = &[
         include_str!("../../../docs/guide/12-fit-to-printer.md"),
     ),
     (
-        "13-worked-example.md",
-        include_str!("../../../docs/guide/13-worked-example.md"),
+        "13-arrange.md",
+        include_str!("../../../docs/guide/13-arrange.md"),
     ),
     (
-        "14-messages.md",
-        include_str!("../../../docs/guide/14-messages.md"),
+        "14-worked-example.md",
+        include_str!("../../../docs/guide/14-worked-example.md"),
+    ),
+    (
+        "15-messages.md",
+        include_str!("../../../docs/guide/15-messages.md"),
     ),
 ];
 
@@ -83,6 +87,10 @@ pub const PICTURES: &[(&str, &[u8])] = &[
     (
         "pictures/fit-to-printer.png",
         include_bytes!("../../../docs/guide/pictures/fit-to-printer.png"),
+    ),
+    (
+        "pictures/arrange.png",
+        include_bytes!("../../../docs/guide/pictures/arrange.png"),
     ),
     (
         "pictures/open-and-view.png",
@@ -533,6 +541,7 @@ mod tests {
             text::TOOL_SPLIT,
             text::TOOL_CONNECT,
             text::TOOL_FIT,
+            text::TOOL_ARRANGE,
         ] {
             let (file, text) = PAGES
                 .iter()
@@ -743,7 +752,7 @@ mod tests {
             text::left(3),
             text::fit_too_big(2, "300 × 90 × 60 mm"),
         ]);
-        let explained = normal(page("14-messages.md"));
+        let explained = normal(page("15-messages.md"));
         for message in messages {
             assert!(
                 explained.contains(&normal(&message)),

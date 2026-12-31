@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
+use crate::arrange::{Arrange, arrange_model};
 use crate::band::Band;
 use crate::brush::{Dab, stroke};
 use crate::color::{FillArea, PaletteChange, Target, fill};
@@ -79,6 +80,9 @@ pub enum Command {
         /// Add connectors of this kind to each pair of faces.
         peg: Option<Peg>,
     },
+    /// Lays `parts` out on the print plates of a printer. Parts too big for
+    /// it stay where they are.
+    Arrange { parts: Vec<usize>, options: Arrange },
     /// Makes a closed part of one color area, or of every color of some
     /// parts. Patches smaller than `merge_below` square millimetres take the
     /// color around them first.
@@ -224,6 +228,9 @@ impl Command {
             } => fit(model, cuts, parts, *numbers, peg.as_ref(), progress)
                 .map(|(model, _)| model)
                 .map_err(crate::fit::FitError::into_edit),
+            Self::Arrange { parts, options } => {
+                arrange_model(model, parts, options, progress).map(|(model, _)| model)
+            }
             Self::Rename { part, name } => {
                 let mut model = model.clone();
                 if let Some(part) = model.parts.get_mut(*part) {

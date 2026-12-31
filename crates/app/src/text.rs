@@ -21,6 +21,7 @@ pub const TOOL_CUT: &str = "Cut";
 pub const TOOL_SPLIT: &str = "Split by color";
 pub const TOOL_CONNECT: &str = "Connectors";
 pub const TOOL_FIT: &str = "Fit to printer";
+pub const TOOL_ARRANGE: &str = "Arrange";
 pub const CONNECT_ABOUT: &str = "Adds matching holes to two faces that lie on each other, such as the two faces of a cut, and pegs that join them. The pegs are added as parts of their own, ready to print.";
 pub const CONNECT_LOOKING: &str = "Looking for faces that lie on each other…";
 pub const CONNECT_NO_FACES: &str = "No flat faces of two parts lie on each other. Cut the model first with the Cut tool, or show both parts.";
@@ -523,6 +524,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Split { .. } => "split by color",
         Command::Connect { .. } => "connectors",
         Command::Fit { .. } => "fit to printer",
+        Command::Arrange { .. } => "arrange",
         Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
@@ -544,6 +546,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Split { .. } => "Splitting by color…",
         Command::Connect { .. } => "Adding connectors…",
         Command::Fit { .. } => "Cutting to fit…",
+        Command::Arrange { .. } => "Arranging…",
         Command::Rename { .. } => "Renaming…",
     }
 }
@@ -628,6 +631,39 @@ pub const FIT_NUMBERS: &str = "Engrave matching numbers";
 pub const FIT_NUMBERS_HINT: &str = "Both faces of each cut get the same number, 0.6 mm deep, so you know which pieces go together. The dot is at the bottom right.";
 pub const FIT_CONNECTORS: &str = "Add connectors";
 pub const FIT_CUT_BUTTON: &str = "Cut to fit";
+
+pub const ARRANGE_ABOUT: &str = "Lays the shown parts out on the print plates of your printer, with as many plates as they need.";
+pub const ARRANGE_GAP: &str = "Gap";
+pub const ARRANGE_GAP_HINT: &str =
+    "The space between parts, and between a part and the edge of its plate.";
+pub const ARRANGE_BY_COLOR: &str = "Each filament on its own plates";
+pub const ARRANGE_BY_COLOR_HINT: &str = "For a printer that prints one color at a time. Parts of one group that have different filaments go to different plates. Turn it off to pack all colors together.";
+pub const ARRANGE_LAY_FLAT: &str = "Lay flat";
+pub const ARRANGE_LAY_FLAT_HINT: &str = "Turns each part onto its largest flat face first. A part with no flat face it can rest on stays as it is.";
+pub const ARRANGE_TO_FIT: &str = "Cut them to fit…";
+pub const ARRANGE_BUTTON: &str = "Arrange";
+
+pub fn arrange_too_big(count: usize) -> String {
+    match count {
+        1 => String::from(
+            "1 part is too big for this printer, however it is turned, and stays where it is:",
+        ),
+        _ => format!(
+            "{count} parts are too big for this printer, however they are turned, and stay where they are:"
+        ),
+    }
+}
+
+pub fn arrange_plates(count: usize) -> String {
+    match count {
+        1 => String::from("The parts are on 1 plate."),
+        _ => format!("The parts are on {count} plates."),
+    }
+}
+
+pub fn arrange_plate(number: usize) -> String {
+    format!("Plate {number}")
+}
 
 pub fn fit_cut(number: usize, axis: &str) -> String {
     format!("Cut {number}, across {axis}")

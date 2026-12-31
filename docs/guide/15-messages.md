@@ -198,6 +198,8 @@ A fault in StowBench. Your model is as it was.
 
 **Piece N is N × N × N mm, too big for this printer.** A cut you moved leaves this piece too big. Move it back, add a cut, or press **Suggest cuts**.
 
+**N parts are too big for this printer, however they are turned, and stay where they are.** Arrange lists them below. Press **Cut them to fit…** to cut them with [Fit to printer](12-fit-to-printer.md), choose a larger printer, or turn on **Lay flat** if they stand on end.
+
 ## Saving
 
 **Could not save …** is the heading above any of these.

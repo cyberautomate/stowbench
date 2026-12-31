@@ -1156,6 +1156,7 @@ pub fn clearance_test(peg: &Peg, clearances: &[f64]) -> Model {
         groups: vec![Some("Clearance test".to_owned()), Some("Peg".to_owned())],
         slicer: None,
         printer: None,
+        plates: None,
     }
 }
 

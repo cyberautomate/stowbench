@@ -28,5 +28,5 @@ A model with more than one part lists them on the right. Click the tick to hide 
 
 ## When something goes wrong
 
-- A file that won't open shows a message that says why. See [Messages and what to do](14-messages.md).
+- A file that won't open shows a message that says why. See [Messages and what to do](15-messages.md).
 - A very large model can turn slowly. [Simplify](07-simplify.md) makes it lighter.

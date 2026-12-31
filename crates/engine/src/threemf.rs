@@ -168,6 +168,7 @@ pub(crate) fn read(file: File, progress: &Progress) -> Result<Opened, OpenError>
             groups: assembly.groups,
             slicer,
             printer,
+            plates: None,
         },
         notes,
     })

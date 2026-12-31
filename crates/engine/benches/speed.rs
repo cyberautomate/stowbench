@@ -14,9 +14,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use stowbench_engine::{
-    Amount, Band, Command, Dab, Filament, FilamentNumber, FillArea, Format, History, MeshCheck,
-    Model, PaletteChange, Plane, Progress, SMALLEST_AREA, Slicer, SplitWay, SplitWhat, Surfaces,
-    fill_area, open_file, save_copy,
+    Amount, Arrange, Band, Command, Dab, Filament, FilamentNumber, FillArea, Format, GAP, History,
+    MeshCheck, Model, PaletteChange, Part, Placement, Plane, Progress, SMALLEST_AREA, Slicer,
+    SplitWay, SplitWhat, Surfaces, fill_area, open_file, save_copy,
 };
 
 /// Opening must stay under this many seconds.
@@ -277,6 +277,30 @@ fn main() {
     });
     assert_eq!(parts, 2);
     drop((surfaces, colored, banded));
+    // 500 small rings of different sizes, with the same triangles in all.
+    let mut parts = Model::ring(triangles / 500);
+    let one = parts.parts[0].clone();
+    parts.groups = vec![None; 500];
+    parts.parts = (0..500)
+        .map(|at| Part {
+            placement: Placement::scale(0.1 + 0.3 * ((at * 37) % 100) as f64 / 100.0),
+            group: at,
+            ..one.clone()
+        })
+        .collect();
+    let arrange = Command::Arrange {
+        parts: (0..500).collect(),
+        options: Arrange {
+            space: [256.0; 3],
+            gap: GAP,
+            by_color: false,
+            lay_flat: false,
+        },
+    };
+    results.measure("Arrange 500 parts on plates", || {
+        drop(arrange.run(&parts).unwrap())
+    });
+    drop(parts);
     results.most_seconds = MOST_SECONDS_TO_SIMPLIFY;
     let simplify = Command::Simplify(Amount::Share(0.5));
     results.measure("Simplify to half", || drop(simplify.run(&model).unwrap()));

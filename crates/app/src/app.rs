@@ -12,6 +12,7 @@ use stowbench_engine::{
     Command, Format, OPENS, Peg, Progress, clearance_test, is_painted, save_copy,
 };
 
+use crate::arrange::{ArrangeAsk, ArrangeTool, draw_plates};
 use crate::brush::Seen;
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
@@ -54,6 +55,7 @@ enum Tool {
     Split,
     Connect,
     Fit,
+    Arrange,
 }
 
 pub struct StowBench {
@@ -68,6 +70,7 @@ pub struct StowBench {
     split: SplitTool,
     connect: ConnectTool,
     fit: FitTool,
+    arrange: ArrangeTool,
     /// The part whose name can be changed in the list of parts.
     chosen_part: Option<usize>,
     /// What is in the name box while the person types there.
@@ -133,6 +136,7 @@ impl StowBench {
             split: SplitTool::default(),
             connect: ConnectTool::default(),
             fit: FitTool::load(context.storage),
+            arrange: ArrangeTool::default(),
             chosen_part: None,
             part_name: None,
             check: CheckPanel::default(),
@@ -355,6 +359,7 @@ impl StowBench {
             (Tool::Split, text::TOOL_SPLIT),
             (Tool::Connect, text::TOOL_CONNECT),
             (Tool::Fit, text::TOOL_FIT),
+            (Tool::Arrange, text::TOOL_ARRANGE),
         ] {
             ui.selectable_value(&mut self.tool, tool, name);
         }
@@ -548,6 +553,16 @@ impl StowBench {
                 }
             });
         }
+        if self.tool == Tool::Arrange {
+            ui.add_space(16.0);
+            ui.add_enabled_ui(!is_opening, |ui| {
+                match self.arrange.show(ui, model, unit, &mut self.fit) {
+                    Some(ArrangeAsk::Arrange(command)) => asked.change = Some(command),
+                    Some(ArrangeAsk::Fit) => self.tool = Tool::Fit,
+                    None => {}
+                }
+            });
+        }
         if self.tool == Tool::Split {
             ui.add_space(16.0);
             ui.add_enabled_ui(!is_opening, |ui| match self.split.show(ui, model, unit) {
@@ -676,6 +691,7 @@ impl StowBench {
                     rect, view, &visible, mark, to_camera, to_screen,
                 ));
                 if has_marks && let Some(model) = self.session.model() {
+                    draw_plates(ui, rect, model, to_screen * to_camera);
                     self.check.draw(ui, rect, model, to_screen * to_camera);
                     if self.tool == Tool::Cut && model.changing().is_none() {
                         self.cut.draw(ui, rect, model, to_screen * to_camera);

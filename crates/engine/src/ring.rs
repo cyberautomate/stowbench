@@ -42,6 +42,7 @@ impl Model {
             groups: vec![None],
             slicer: None,
             printer: None,
+            plates: None,
         }
     }
 }

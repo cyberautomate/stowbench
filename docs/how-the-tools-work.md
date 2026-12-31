@@ -412,3 +412,22 @@ A part that is placed with a scale still gets holes of the right size: the hole 
 | Prusa XL | 360 × 360 × 360 |
 
 Under **Add your own printer**, type a name and the three sizes, and press **Keep this printer**. Your printers, and the one you chose last, are kept in the app's settings file. Printer sizes come with the app, because it never downloads anything.
+
+## Arrange on print plates
+
+*Tickets: [spec](https://github.com/cyberautomate/stowbench/issues/61), [pack parts onto plates](https://github.com/cyberautomate/stowbench/issues/62)*
+
+**What you do:** choose **Arrange**, then your printer (the same list as Fit to printer). Set the gap, and choose **Each filament on its own plates** and **Lay flat** if you want them. Press **Arrange**. Only the shown parts are arranged. It is one step that **Undo** takes back.
+
+**What happens:**
+
+1. **What moves together.** The parts of one group move as one, keeping their places beside each other. With **Each filament on its own plates**, the parts of a group that share a filament move as one, so a split model's colors go to different plates.
+2. **Lay flat.** If chosen, each of these is first turned onto its largest flat face: the largest set of triangles in one plane with the whole of it on one side, so it can rest there. A face smaller than 1% of the surface doesn't count, so a round or rippled part stays as it is.
+3. **The outline from above.** Each is seen from above on a grid of small squares: 256 across the plate's longer side, so a square is 0.7 mm on a 180 mm plate and 1.4 mm on a 360 mm one. Its triangles are drawn on a grid twice as fine, which is then turned and laid on the grid of squares. A square that the outline touches at all counts as filled, and the outline is grown by half the gap all round, so two outlines that don't overlap are at least the gap apart. The plate is likewise made smaller by half the gap, so nothing comes closer than the gap to its edge. This is done for 24 turns round the vertical, 15° apart, and turns that give the same outline are dropped.
+4. **Packing.** The largest outlines are placed first, so small parts fill what is left. With the color option, all of one filament is placed before the next, on plates of its own. Every plate remembers, for each column of squares, how high it is filled. An outline drops onto that, like a piece in a falling block game: it stops where the bottom of one of its columns rests on the filled height. StowBench tries every column and every turn on the first plate with room, and picks the spot where the top of the outline ends up lowest, then the one furthest to the left. If no plate has room, a new plate starts. An L-shape can drop into the corner of another, but nothing goes into a ring or under an overhang.
+5. **Placing.** Each part is turned, moved so its outline is at its spot, and lowered so the lowest point of its group is on the plate.
+6. **Too big.** Something taller than the printer, or wider than the plate in every turn, is listed in the panel and stays where it was.
+
+The plates sit side by side along X, with a fifth of a plate between them, as Bambu Studio draws them. The model remembers their size and number, and the view draws their outlines with numbers. Which plate a part is on follows from where it sits. Saving the plates for each slicer, and moving parts by hand, come in [later tickets](https://github.com/cyberautomate/stowbench/issues/63).
+
+**Speed:** 500 parts, with 2 million triangles in all, are arranged in about 2 seconds. See [speed](speed.md).
