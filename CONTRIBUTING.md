@@ -40,7 +40,7 @@ Each build ticket says what to build, how it works and what must be true when it
    cargo test
    ```
 
-The automatic checks also build the app on Windows, start it with a sample model and keep a picture of the result. They fail if the app or one of its libraries could go online. [The privacy page](docs/privacy.md#how-it-is-checked) explains how. They also measure the speed with a very large model, and fail if something takes longer than [promised](docs/speed.md). The built app can be downloaded from the checks page of each pull request.
+The automatic checks also build the app on Windows, start it with a sample model and keep a picture of the result. They fail if the app or one of its libraries could go online. [The privacy page](docs/privacy.md#how-it-is-checked) explains how. They also measure the speed with a very large model, and fail if something takes longer than [promised](docs/speed.md). Then they make the installer and the portable zip, install the app, start it, and uninstall it again; see [making a release](docs/release.md). The installer, the zip and their checksums can be downloaded from the checks page of each pull request.
 
 **When a decision is made**, record the answer in its issue, update the docs and close the issue. Write a [decision record](docs/adr/) only if the choice is hard to reverse, would surprise a newcomer, and had real alternatives.
 

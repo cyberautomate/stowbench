@@ -1,11 +1,17 @@
 # Starts the release build with a sample model, checks that the window says the
 # model is open and that the model can be seen, and saves a picture of the
-# screen. Run from the project folder.
+# screen. Run from the project folder. -Program names another copy of the app,
+# such as an installed one, and -Shot where the picture goes.
+
+param(
+    [string]$Program = "target/release/stowbench.exe",
+    [string]$Shot = "smoke-test.png"
+)
 
 $ErrorActionPreference = "Stop"
 
 $sample = Resolve-Path "samples/knot.stl"
-$app = Start-Process "target/release/stowbench.exe" -ArgumentList "`"$sample`"" -PassThru
+$app = Start-Process $Program -ArgumentList "`"$sample`"" -PassThru
 try {
     $title = ""
     foreach ($attempt in 1..60) {
@@ -23,7 +29,7 @@ try {
     $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
     $graphics = [System.Drawing.Graphics]::FromImage($picture)
     $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-    $picture.Save("$PWD/smoke-test.png")
+    $picture.Save((Join-Path $PWD $Shot))
 
     if ($title -notlike "knot.stl*") { throw "The model did not open. The window title was '$title'" }
     $app.Refresh()
@@ -59,5 +65,6 @@ try {
     Write-Host "The model opened. The window title is '$title'"
 }
 finally {
-    if (-not $app.HasExited) { $app.Kill() }
+    # Wait until it has gone, so that its folder can be removed straight away.
+    if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit(10000) | Out-Null }
 }

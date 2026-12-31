@@ -265,6 +265,7 @@ pub const ABOUT_LICENSE: &str =
     "Free and open source, under the GNU General Public License, version 3.";
 pub const ABOUT_OFFLINE: &str = "StowBench never uses the internet. Your models stay on this computer. To look for a new version, visit the project page.";
 pub const ABOUT_PROJECT: &str = "Project page";
+pub const ABOUT_LICENSES: &str = "Licenses of the libraries";
 pub const ABOUT_FOLDER: &str = "Show settings folder";
 
 pub const SPEED_BUTTON: &str = "Speed test";
