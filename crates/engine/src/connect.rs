@@ -672,12 +672,28 @@ pub(crate) fn cut_holes(
 }
 
 /// Cuts holes of any convex shape into a flat face of a part, `depth` deep.
-/// Each shape is a loop of points on `plane`, placed in the model.
+/// Each shape is a loop of points on `plane`, placed in the model. Shapes
+/// that overlap are refused.
 pub(crate) fn cut_shapes(
     part: &Part,
     plane: Plane,
     shapes: &[Vec<Point>],
     depth: f64,
+) -> Result<Part, ConnectError> {
+    cut_pockets(part, plane, shapes, depth, true)
+}
+
+/// Cuts a pocket into a flat face of a part, `depth` deep: the area inside
+/// the outlines by the even-odd rule, so outlines inside others make
+/// islands, as in the letter "o". Outlines are loops of points on `plane`,
+/// placed in the model. With `separate`, each outline is a hole of its own
+/// and may not touch another.
+pub(crate) fn cut_pockets(
+    part: &Part,
+    plane: Plane,
+    shapes: &[Vec<Point>],
+    depth: f64,
+    separate: bool,
 ) -> Result<Part, ConnectError> {
     let to_model = part.placement;
     let to_part = inverse(&to_model);
@@ -777,7 +793,16 @@ pub(crate) fn cut_shapes(
         }
         holes.push(hole);
     }
-    for (k, hole) in holes.iter().enumerate() {
+    if !separate {
+        let flat: Vec<Vec<Flat>> = holes
+            .iter()
+            .map(|hole| hole.iter().map(|&p| frame.flat(p)).collect())
+            .collect();
+        if crate::text::crosses(&flat) {
+            return Err(ConnectError::Overlap);
+        }
+    }
+    for (k, hole) in holes.iter().enumerate().filter(|_| separate) {
         let flat: Vec<Flat> = hole.iter().map(|&p| frame.flat(p)).collect();
         for other in &holes[k + 1..] {
             let other: Vec<Flat> = other.iter().map(|&p| frame.flat(p)).collect();
@@ -889,21 +914,22 @@ pub(crate) fn cut_shapes(
         apply(&to_part, plane.point),
     );
     let mut hole_triangles: Vec<[u32; 3]> = Vec::new();
-    for ring in &hole_rings {
+    // Each outline goes with the pocket on its left, laid flat, so its walls
+    // face into the pocket.
+    let flat_rings: Vec<Vec<Flat>> = hole_rings
+        .iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|&c| frame.flat(new_points[c as usize]))
+                .collect()
+        })
+        .collect();
+    let on_left = crate::text::filled_on_left(&flat_rings);
+    let mut floor_outlines: Vec<Vec<Flat>> = Vec::new();
+    let mut floor_points: Vec<u32> = Vec::new();
+    for ((ring, flat), left) in hole_rings.iter().zip(&flat_rings).zip(&on_left) {
         let n = ring.len();
-        // The outline goes anticlockwise seen from outside, unless the part
-        // is mirrored.
-        let flat: Vec<Flat> = ring
-            .iter()
-            .map(|&c| frame.flat(new_points[c as usize]))
-            .collect();
-        let turn: f64 = (0..n)
-            .map(|k| {
-                let (p, q) = (flat[k], flat[(k + 1) % n]);
-                p[0] * q[1] - q[0] * p[1]
-            })
-            .sum();
-        let ring: Vec<u32> = if turn > 0.0 {
+        let ring: Vec<u32> = if flat == left {
             ring.clone()
         } else {
             ring.iter().rev().copied().collect()
@@ -911,6 +937,7 @@ pub(crate) fn cut_shapes(
         let first = new_points.len() as u32;
         for &corner in &ring {
             new_points.push(add(new_points[corner as usize], down));
+            floor_points.push(new_points.len() as u32 - 1);
         }
         for k in 0..n {
             let (top, top_next) = (ring[k], ring[(k + 1) % n]);
@@ -918,9 +945,11 @@ pub(crate) fn cut_shapes(
             hole_triangles.push([top, top_next, bottom_next]);
             hole_triangles.push([top, bottom_next, bottom]);
         }
-        for k in 1..n - 1 {
-            hole_triangles.push([first, first + k as u32, first + k as u32 + 1]);
-        }
+        floor_outlines.push(left.clone());
+    }
+    let floor = crate::text::fill(&floor_outlines).ok_or(ConnectError::Overlap)?;
+    for triangle in floor {
+        hole_triangles.push(triangle.map(|at| floor_points[at as usize]));
     }
     // A hole may not cross the rest of the part.
     let corners_of = |t: &[u32; 3]| t.map(|c| new_points[c as usize]);
@@ -986,6 +1015,48 @@ pub(crate) fn cut_shapes(
         mesh: Arc::new(mesh),
         paint: paint.filter(|paint| !paint.is_bare()).map(Arc::new),
         ..part.clone()
+    })
+}
+
+/// True if every spot, on `plane` in the model, is on a face of the part
+/// that lies in that plane and faces the same way.
+pub(crate) fn spots_on_face(part: &Part, plane: Plane, spots: &[Point]) -> bool {
+    let points: Vec<Point> = part
+        .mesh
+        .points()
+        .iter()
+        .map(|&point| part.placement.apply(point).map(f64::from))
+        .collect();
+    let normal = unit(plane.normal);
+    let size = part_size(&points);
+    let near = 1e-4 * size + 1e-6;
+    let frame = Frame::new(plane.point, normal);
+    let face: Vec<[Flat; 3]> = part
+        .mesh
+        .triangles()
+        .iter()
+        .map(|triangle| triangle.map(|corner| points[corner as usize]))
+        .filter(|&[a, b, c]| {
+            dot(unit(cross(sub(b, a), sub(c, a))), normal) > 0.999
+                && [a, b, c]
+                    .iter()
+                    .all(|&p| dot(sub(p, plane.point), normal).abs() <= near)
+        })
+        .map(|corners| corners.map(|p| frame.flat(p)))
+        .collect();
+    let slack = near.max(1e-9);
+    spots.iter().all(|&spot| {
+        let p = frame.flat(spot);
+        let turn = |o: Flat, q: Flat, r: Flat| {
+            (q[0] - o[0]) * (r[1] - o[1]) - (q[1] - o[1]) * (r[0] - o[0])
+        };
+        face.iter().any(|&[a, b, c]| {
+            let way = turn(a, b, c).signum();
+            [[a, b], [b, c], [c, a]].iter().all(|&[q, r]| {
+                let size = ((r[0] - q[0]).powi(2) + (r[1] - q[1]).powi(2)).sqrt();
+                turn(q, r, p) * way >= -slack * size
+            })
+        })
     })
 }
 

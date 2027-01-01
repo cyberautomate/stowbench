@@ -18,6 +18,7 @@ use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
 use crate::connect::{ConnectAsk, ConnectTool, TEST_CLEARANCES};
 use crate::cut::{CutAsk, CutTool};
+use crate::edit::{EditAsk, EditTool};
 use crate::fit::{FitAsk, FitTool};
 use crate::guide::{EXAMPLE, Guide, GuideAsk};
 use crate::leave::{self, Leaving, Next, Step};
@@ -52,6 +53,7 @@ enum Tool {
     Rebuild,
     Simplify,
     Paint,
+    Edit,
     Cut,
     Split,
     Connect,
@@ -72,6 +74,7 @@ pub struct StowBench {
     connect: ConnectTool,
     fit: FitTool,
     arrange: ArrangeTool,
+    edit: EditTool,
     /// The part whose name can be changed in the list of parts.
     chosen_part: Option<usize>,
     /// What is in the name box while the person types there.
@@ -107,6 +110,7 @@ struct Asked {
     palette: Option<PaletteStep>,
     apply_preview: bool,
     save_test: Option<Peg>,
+    choose_font: bool,
 }
 
 impl StowBench {
@@ -139,6 +143,7 @@ impl StowBench {
             connect: ConnectTool::default(),
             fit: FitTool::load(context.storage),
             arrange: ArrangeTool::default(),
+            edit: EditTool::default(),
             chosen_part: None,
             part_name: None,
             check: CheckPanel::default(),
@@ -365,6 +370,7 @@ impl StowBench {
             (Tool::Rebuild, text::TOOL_REBUILD),
             (Tool::Simplify, text::TOOL_SIMPLIFY),
             (Tool::Paint, text::TOOL_PAINT),
+            (Tool::Edit, text::TOOL_EDIT),
             (Tool::Cut, text::TOOL_CUT),
             (Tool::Split, text::TOOL_SPLIT),
             (Tool::Connect, text::TOOL_CONNECT),
@@ -568,6 +574,13 @@ impl StowBench {
                         }
                     });
                 }
+                if self.tool == Tool::Edit {
+                    ui.add_enabled_ui(!is_opening, |ui| match self.edit.show(ui, model, unit) {
+                        Some(EditAsk::Change(command)) => asked.change = Some(command),
+                        Some(EditAsk::ChooseFont) => asked.choose_font = true,
+                        None => {}
+                    });
+                }
                 if self.tool == Tool::Arrange {
                     ui.add_enabled_ui(!is_opening, |ui| {
                         match self.arrange.show(ui, model, unit, &mut self.fit) {
@@ -657,7 +670,11 @@ impl StowBench {
             });
             let has_brush = self.has_brush();
             let is_painting = has_brush && self.use_brush(ui, &response);
-            let is_dragging = self.tool == Tool::Arrange && self.drag_parts(ui, &response, asked);
+            let is_dragging = match self.tool {
+                Tool::Arrange => self.drag_parts(ui, &response, asked),
+                Tool::Edit => self.place_text(ui, &response),
+                _ => false,
+            };
             self.move_camera(ui, &response, has_brush, is_painting || is_dragging);
             let has_preview = self.can_paint() && self.paint.has_preview();
             if has_preview {
@@ -701,6 +718,9 @@ impl StowBench {
                     }
                     if self.tool == Tool::Connect && model.changing().is_none() {
                         self.connect.draw(ui, rect, model, to_screen * to_camera);
+                    }
+                    if self.tool == Tool::Edit && model.changing().is_none() {
+                        self.edit.draw(ui, rect, model, to_screen * to_camera);
                     }
                     if self.tool == Tool::Arrange && model.changing().is_none() {
                         self.arrange.draw(ui, rect, model, to_screen * to_camera);
@@ -911,6 +931,31 @@ impl StowBench {
             asked.change = command;
         }
         is_dragging
+    }
+
+    /// Places text where a face is clicked, and drags it along the face.
+    /// Returns true while it is being dragged.
+    fn place_text(&mut self, ui: &egui::Ui, response: &egui::Response) -> bool {
+        let Some(model) = self.session.model() else {
+            return false;
+        };
+        let seen = seen(&self.camera, response.rect, model);
+        self.edit.use_mouse(ui, response, &seen, model)
+    }
+
+    /// Adds a font from a file that the person chooses.
+    fn choose_font(&mut self, frame: &eframe::Frame) {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter(text::EDIT_FONT_FILES, &["ttf", "otf", "ttc", "otc"])
+            .set_parent(frame);
+        // Windows keeps its fonts here.
+        let windows_fonts = std::path::Path::new("C:\\Windows\\Fonts");
+        if windows_fonts.is_dir() {
+            dialog = dialog.set_directory(windows_fonts);
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.edit.add_font(&path);
+        }
     }
 
     /// Places or takes away a connector where the face was clicked.
@@ -1209,6 +1254,8 @@ impl eframe::App for StowBench {
             }
         } else if let Some(peg) = asked.save_test {
             self.save_clearance_test(frame, peg);
+        } else if asked.choose_font {
+            self.choose_font(frame);
         } else if asked.save && self.can_save() {
             self.save_window = self.session.model().map(SaveWindow::new);
             context.request_repaint();

@@ -92,6 +92,8 @@ pub enum Command {
         shift: [f64; 2],
         turn: f64,
     },
+    /// Adds raised or engraved text to a flat face.
+    Text(crate::text::TextEdit),
     /// Makes a closed part of one color area, or of every color of some
     /// parts. Patches smaller than `merge_below` square millimetres take the
     /// color around them first.
@@ -157,6 +159,14 @@ pub enum EditError {
     BreaksThrough,
     /// Connector holes that overlap.
     Overlap,
+    /// Text that can't be made from this font and these letters.
+    Text(crate::text::TextError),
+    /// Text or a shape that doesn't fit on the flat face that was clicked.
+    OffFace,
+    /// Engraved text too near the edge of its face.
+    TextNearEdge,
+    /// Engraved text that would come out of the part somewhere else.
+    TextBreaksThrough,
 }
 
 impl fmt::Display for EditError {
@@ -200,6 +210,16 @@ impl fmt::Display for EditError {
                 "A hole would come out of the part somewhere else, because the part is too thin there. Choose a shorter peg, or move the hole."
             }
             Self::Overlap => "Two holes would overlap. Move them further apart.",
+            Self::Text(error) => return error.fmt(f),
+            Self::OffFace => {
+                "It doesn't fit on the flat face that you clicked. Make it smaller, turn it, or move it further in."
+            }
+            Self::TextNearEdge => {
+                "The engraving would be too near the edge of the face. Make the text smaller, or move it further in."
+            }
+            Self::TextBreaksThrough => {
+                "The engraving would come out of the part somewhere else, because the part is too thin there. Choose a smaller depth."
+            }
         })
     }
 }
@@ -233,6 +253,7 @@ impl Command {
     fn run_only(&self, model: &Model, progress: &Progress) -> Result<Model, EditError> {
         match self {
             Self::Move { group, shift, turn } => Ok(move_group(model, *group, *shift, *turn)),
+            Self::Text(edit) => crate::text::add_text(model, edit),
             Self::Resize(factors) => resize(model, *factors),
             Self::Connect {
                 parts,

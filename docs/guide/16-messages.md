@@ -157,12 +157,34 @@ From [Connectors](11-connectors.md).
 
 **Two holes would overlap. Move them further apart.**
 
+**This file isn't a font that StowBench can read.**
+From [Add text](14-add-text.md). Choose another font.
+
+**There are no letters to add. Type some text.**
+From [Add text](14-add-text.md).
+
+**The letters of this font are drawn from pieces that overlap, which StowBench can't fill yet. Try another font.**
+From [Add text](14-add-text.md). Some fonts build a letter from pieces that cross each other. Inter, which comes with StowBench, doesn't.
+
+**It doesn't fit on the flat face that you clicked. Make it smaller, turn it, or move it further in.**
+From [Add text](14-add-text.md). Raised text must stand wholly on one flat face.
+
+**The engraving would be too near the edge of the face. Make the text smaller, or move it further in.**
+From [Add text](14-add-text.md). Engraving keeps a wall at least as thick as a connector's between the letters and the edge.
+
+**The engraving would come out of the part somewhere else, because the part is too thin there. Choose a smaller depth.**
+From [Add text](14-add-text.md).
+
 **Something went wrong inside StowBench. The model has not been changed.**
 A fault in StowBench. Your model is as it was.
 
 **The new model would have more detail than your graphics card can show. Choose settings that give fewer triangles.**
 
 ## In the tool panels
+
+**… isn't a font that StowBench can read.** From [Add text](14-add-text.md): the file chosen is not a font. Choose a `.ttf` or `.otf` file.
+
+**… couldn't be read: …** From [Add text](14-add-text.md): the font file couldn't be opened, for the reason given.
 
 **There is nothing to repair.** The model is already fine.
 

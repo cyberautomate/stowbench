@@ -22,6 +22,7 @@ pub const TOOL_SPLIT: &str = "Split by color";
 pub const TOOL_CONNECT: &str = "Connectors";
 pub const TOOL_FIT: &str = "Fit to printer";
 pub const TOOL_ARRANGE: &str = "Arrange";
+pub const TOOL_EDIT: &str = "Edit";
 pub const CONNECT_ABOUT: &str = "Adds matching holes to two faces that lie on each other, such as the two faces of a cut, and pegs that join them. The pegs are added as parts of their own, ready to print.";
 pub const CONNECT_LOOKING: &str = "Looking for faces that lie on each other…";
 pub const CONNECT_NO_FACES: &str = "No flat faces of two parts lie on each other. Cut the model first with the Cut tool, or show both parts.";
@@ -538,6 +539,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Arrange { .. } => "arrange",
         Command::Move { shift, .. } if shift == &[0.0, 0.0] => "turn",
         Command::Move { .. } => "move",
+        Command::Text(_) => "add text",
         Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
@@ -561,6 +563,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Fit { .. } => "Cutting to fit…",
         Command::Arrange { .. } => "Arranging…",
         Command::Move { .. } => "Moving…",
+        Command::Text(_) => "Adding text…",
         Command::Rename { .. } => "Renaming…",
     }
 }
@@ -663,6 +666,37 @@ pub const ARRANGE_KEEP_HINT: &str =
 pub const ARRANGE_TURN_LEFT: &str = "Turn left";
 pub const ARRANGE_TURN_RIGHT: &str = "Turn right";
 pub const ARRANGE_TURN_HINT: &str = "Turns it 15° round the vertical, seen from above.";
+
+pub const EDIT_ABOUT: &str = "Adds raised or engraved text to a flat face of the model.";
+pub const EDIT_SAMPLE: &str = "Hello";
+pub const EDIT_TEXT: &str = "Text";
+pub const EDIT_FONT: &str = "Font";
+pub const EDIT_CHOOSE_FONT: &str = "Choose a font file…";
+pub const EDIT_FONT_FILES: &str = "Fonts";
+pub const EDIT_HEIGHT: &str = "Letter height";
+pub const EDIT_HEIGHT_HINT: &str = "How tall capital letters are.";
+pub const EDIT_KIND: &str = "Kind";
+pub const EDIT_RAISED: &str = "Raised";
+pub const EDIT_ENGRAVED: &str = "Engraved";
+pub const EDIT_STANDS: &str = "Height";
+pub const EDIT_STANDS_HINT: &str = "How far the letters stand up from the face. They also go 0.2 mm into it, so the slicer joins them to the model.";
+pub const EDIT_DEPTH: &str = "Depth";
+pub const EDIT_DEPTH_HINT: &str = "How deep the letters go into the face.";
+pub const EDIT_TURN: &str = "Turn";
+pub const EDIT_TURN_HINT: &str = "Turns the text on the face, anticlockwise seen from outside.";
+pub const EDIT_FILAMENT: &str = "Filament";
+pub const EDIT_SAME_FILAMENT: &str = "Same as the part";
+pub const EDIT_CLICK: &str = "Click a flat face to place the text.";
+pub const EDIT_DRAG: &str = "Drag the text to move it along the face, or click another face.";
+pub const EDIT_ADD: &str = "Add text";
+
+pub fn edit_not_a_font(name: &str) -> String {
+    format!("{name} isn't a font that StowBench can read.")
+}
+
+pub fn edit_font_unreadable(name: &str, error: &std::io::Error) -> String {
+    format!("{name} couldn't be read: {error}")
+}
 
 pub fn arrange_chosen(name: &str) -> String {
     format!("Chosen: {name}")

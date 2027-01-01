@@ -61,12 +61,16 @@ pub const PAGES: &[(&str, &str)] = &[
         include_str!("../../../docs/guide/13-arrange.md"),
     ),
     (
-        "14-worked-example.md",
-        include_str!("../../../docs/guide/14-worked-example.md"),
+        "14-add-text.md",
+        include_str!("../../../docs/guide/14-add-text.md"),
     ),
     (
-        "15-messages.md",
-        include_str!("../../../docs/guide/15-messages.md"),
+        "15-worked-example.md",
+        include_str!("../../../docs/guide/15-worked-example.md"),
+    ),
+    (
+        "16-messages.md",
+        include_str!("../../../docs/guide/16-messages.md"),
     ),
 ];
 
@@ -91,6 +95,10 @@ pub const PICTURES: &[(&str, &[u8])] = &[
     (
         "pictures/arrange.png",
         include_bytes!("../../../docs/guide/pictures/arrange.png"),
+    ),
+    (
+        "pictures/add-text.png",
+        include_bytes!("../../../docs/guide/pictures/add-text.png"),
     ),
     (
         "pictures/arrange-by-hand.png",
@@ -466,7 +474,7 @@ fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
 mod tests {
     use super::*;
     use std::io;
-    use stowbench_engine::{EditError, Note, OpenError, ProblemKind, SaveError};
+    use stowbench_engine::{EditError, Note, OpenError, ProblemKind, SaveError, TextError};
 
     fn page(file: &str) -> &'static str {
         PAGES.iter().find(|(name, _)| *name == file).unwrap().1
@@ -611,6 +619,12 @@ mod tests {
             EditError::NearEdge,
             EditError::BreaksThrough,
             EditError::Overlap,
+            EditError::Text(TextError::NotAFont),
+            EditError::Text(TextError::NoLetters),
+            EditError::Text(TextError::Overlapping),
+            EditError::OffFace,
+            EditError::TextNearEdge,
+            EditError::TextBreaksThrough,
         ];
         for error in &edit {
             match error {
@@ -629,7 +643,11 @@ mod tests {
                 | EditError::NoFace
                 | EditError::NearEdge
                 | EditError::BreaksThrough
-                | EditError::Overlap => {}
+                | EditError::Overlap
+                | EditError::Text(_)
+                | EditError::OffFace
+                | EditError::TextNearEdge
+                | EditError::TextBreaksThrough => {}
             }
         }
         let io = |kind| io::Error::from(kind);
@@ -755,8 +773,10 @@ mod tests {
             text::large_model(2_000_000),
             text::left(3),
             text::fit_too_big(2, "300 × 90 × 60 mm"),
+            text::edit_not_a_font("…"),
+            text::edit_font_unreadable("…", &io::Error::other("…")),
         ]);
-        let explained = normal(page("15-messages.md"));
+        let explained = normal(page("16-messages.md"));
         for message in messages {
             assert!(
                 explained.contains(&normal(&message)),

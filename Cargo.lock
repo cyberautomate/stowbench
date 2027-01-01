@@ -2832,6 +2832,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "rustc-hash 2.1.5",
  "serde_json",
+ "skrifa",
  "spade",
  "zip",
 ]

@@ -449,3 +449,17 @@ The plates sit side by side along X, with a fifth of a plate between them, as Ba
 The layouts come from the slicers' published source: `PartPlate.cpp` in Bambu Studio and `MultipleBeds.cpp` in PrusaSlicer 2.9.
 
 **Speed:** 500 parts, with 2 million triangles in all, are arranged in about 2 seconds. See [speed](speed.md).
+
+## Add text
+
+*Tickets: [spec](https://github.com/cyberautomate/stowbench/issues/67), [raised and engraved text](https://github.com/cyberautomate/stowbench/issues/68)*
+
+**What you do:** choose **Edit**, type the text, choose a font and a letter height, and **Raised** or **Engraved**. Click a flat face, drag the outline where you want it, and press **Add text**. It is one step that **Undo** takes back.
+
+**What happens:**
+
+1. **Letters.** The font file is read with skrifa, the font reader that the app's window library already uses. Each letter's outline is a set of closed loops of straight lines and curves. Curves are cut into straight pieces that stay within half a percent of the letter height of the curve. Letters follow each other by the width the font gives them; pairs such as AV are not moved closer. Capital letters are made the height you ask for, from the font's capital height. Each line is centered, and lines follow each other by the font's line spacing.
+2. **Filling.** A spot is inside a letter if a line from it crosses the loops an odd number of times, so the middle of an o stays open. Loops that cross each other are refused, because then this rule gives the wrong answer: some fonts draw a letter from pieces that overlap. The area inside is cut into triangles by a constrained Delaunay triangulation (from the spade library, which Connectors already uses) that keeps every loop as an edge.
+3. **On the face.** The clicked spot and the way its triangle faces give a plane. Up on the face is the way up the model, or towards the back when the face lies flat; across is at right angles to both. **Turn** turns these round the face's direction.
+4. **Raised** text is a solid: the filled letters at the bottom and top, and a wall along every loop. It starts 0.2 mm inside the face and stands up by the height asked for, so the slicer joins it to the model. Every corner of its loops must lie on a triangle of the clicked face, or it is refused. It becomes a new part in the model's group, with the filament chosen.
+5. **Engraved** text is cut into the face the same way as connector holes: the face is filled again with the letters left out, and each letter gets walls and a floor at the depth asked for. The walls face into the letter, and islands such as the middle of an o keep their top. The letters must stay clear of the face's edge by the thinnest wall that connectors allow, and the floor must be inside the part. See [connector holes on flat faces](adr/0010-connector-holes-on-flat-faces.md).
