@@ -36,6 +36,7 @@ fn arranged(count: usize) -> Model {
         gap: 5.0,
         by_color: false,
         lay_flat: false,
+        keep_by_hand: false,
     };
     let parts: Vec<usize> = (0..count).collect();
     let (model, report) = arrange_model(&model, &parts, &options, &Default::default()).unwrap();
@@ -90,7 +91,7 @@ fn middles_in_file(model: &Model) -> Vec<[f32; 2]> {
 #[test]
 fn bambu_studio_gets_its_plates_in_a_grid() {
     let model = arranged(3);
-    let plates = model.plates.unwrap();
+    let plates = model.plates.clone().unwrap();
     // Three plates make two columns: the third is below the first.
     assert_eq!(plates.bambu_origin(0), [0.0, 0.0]);
     assert_eq!(plates.bambu_origin(1), [256.0 * 1.2, 0.0]);
@@ -158,7 +159,7 @@ fn says_what_a_format_loses_of_the_plates() {
     let mut ten = model.clone();
     ten.plates = Some(Plates {
         count: 10,
-        ..model.plates.unwrap()
+        ..model.plates.clone().unwrap()
     });
     assert!(losses(&ten, Format::ThreeMf(Some(Slicer::Prusa))).contains(&Loss::PlatesPastNine));
 }

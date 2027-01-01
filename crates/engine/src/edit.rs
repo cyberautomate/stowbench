@@ -12,6 +12,7 @@ use crate::color::{FillArea, PaletteChange, Target, fill};
 use crate::connect::{ConnectError, Peg, connect};
 use crate::cut::{CutError, Plane, cut};
 use crate::fit::{FitCut, fit};
+use crate::hand::move_group;
 use crate::model::{Mesh, Model, Part, Placement};
 use crate::paint::{FilamentNumber, Paint};
 use crate::progress::{Cancelled, Progress, expect_memory};
@@ -83,6 +84,14 @@ pub enum Command {
     /// Lays `parts` out on the print plates of a printer. Parts too big for
     /// it stay where they are.
     Arrange { parts: Vec<usize>, options: Arrange },
+    /// Moves a group on the plates by hand: turns it round the vertical
+    /// through its middle by `turn` degrees, then moves it by `shift`
+    /// millimetres across and back.
+    Move {
+        group: usize,
+        shift: [f64; 2],
+        turn: f64,
+    },
     /// Makes a closed part of one color area, or of every color of some
     /// parts. Patches smaller than `merge_below` square millimetres take the
     /// color around them first.
@@ -207,7 +216,23 @@ impl Command {
     /// Does the same as [`Command::run`], but says how far it is and can be
     /// cancelled.
     pub fn run_with(&self, model: &Model, progress: &Progress) -> Result<Model, EditError> {
+        let mut changed = self.run_only(model, progress)?;
+        // Groups are counted again after a change that adds or takes away
+        // parts, so the list of groups moved by hand no longer fits.
+        let is_other =
+            changed.parts.len() != model.parts.len() || changed.groups.len() != model.groups.len();
+        if is_other
+            && !matches!(self, Self::Arrange { .. } | Self::Move { .. })
+            && let Some(plates) = &mut changed.plates
+        {
+            plates.by_hand.clear();
+        }
+        Ok(changed)
+    }
+
+    fn run_only(&self, model: &Model, progress: &Progress) -> Result<Model, EditError> {
         match self {
+            Self::Move { group, shift, turn } => Ok(move_group(model, *group, *shift, *turn)),
             Self::Resize(factors) => resize(model, *factors),
             Self::Connect {
                 parts,

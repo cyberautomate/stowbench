@@ -7,7 +7,7 @@ use std::time::Duration;
 use eframe::egui::{
     self, Align2, Key, KeyboardShortcut, Modifiers, PointerButton, RichText, Sense,
 };
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use stowbench_engine::{
     Command, Format, OPENS, Peg, Progress, clearance_test, is_painted, save_copy,
 };
@@ -442,8 +442,9 @@ impl StowBench {
         let Some(model) = self.session.model_mut() else {
             return;
         };
+        let before = Before::of(model);
         if change(model) {
-            self.follow_change(context);
+            self.follow_change(context, before);
         }
     }
 
@@ -454,11 +455,18 @@ impl StowBench {
     }
 
     /// Brings the rest of the window up to date with a changed model.
-    fn follow_change(&mut self, context: &egui::Context) {
+    fn follow_change(&mut self, context: &egui::Context, before: Before) {
         let Some(model) = self.session.model_mut() else {
             return;
         };
-        self.camera.rescale(radius(model));
+        // Parts moved on their plates: the plates stay still on the screen.
+        if self.tool == Tool::Arrange && before.has_plates && model.model().plates.is_some() {
+            let middle = Vec3::from(model.bounds.center());
+            self.camera
+                .follow_middle(middle - before.middle, radius(model));
+        } else {
+            self.camera.rescale(radius(model));
+        }
         let context = context.clone();
         model.start_check(move || context.request_repaint());
         self.resize.start_over();
@@ -477,8 +485,9 @@ impl StowBench {
     /// Collects a change that was made in the background.
     fn update_change(&mut self, context: &egui::Context) {
         let model = self.session.model_mut();
+        let before = model.as_deref().map(Before::of).unwrap_or_default();
         match model.and_then(OpenModel::update_change) {
-            Some(Ok(())) => self.follow_change(context),
+            Some(Ok(())) => self.follow_change(context, before),
             Some(Err(explanation)) => self.session.show_problem(text::ERROR_CHANGE, explanation),
             None => {}
         }
@@ -562,7 +571,7 @@ impl StowBench {
                 if self.tool == Tool::Arrange {
                     ui.add_enabled_ui(!is_opening, |ui| {
                         match self.arrange.show(ui, model, unit, &mut self.fit) {
-                            Some(ArrangeAsk::Arrange(command)) => asked.change = Some(command),
+                            Some(ArrangeAsk::Change(command)) => asked.change = Some(command),
                             Some(ArrangeAsk::Fit) => self.tool = Tool::Fit,
                             None => {}
                         }
@@ -648,7 +657,8 @@ impl StowBench {
             });
             let has_brush = self.has_brush();
             let is_painting = has_brush && self.use_brush(ui, &response);
-            self.move_camera(ui, &response, has_brush, is_painting);
+            let is_dragging = self.tool == Tool::Arrange && self.drag_parts(ui, &response, asked);
+            self.move_camera(ui, &response, has_brush, is_painting || is_dragging);
             let has_preview = self.can_paint() && self.paint.has_preview();
             if has_preview {
                 self.hover_edges(ui, &response);
@@ -691,6 +701,9 @@ impl StowBench {
                     }
                     if self.tool == Tool::Connect && model.changing().is_none() {
                         self.connect.draw(ui, rect, model, to_screen * to_camera);
+                    }
+                    if self.tool == Tool::Arrange && model.changing().is_none() {
+                        self.arrange.draw(ui, rect, model, to_screen * to_camera);
                     }
                     if has_brush {
                         let seen = seen(&self.camera, rect, model);
@@ -884,6 +897,20 @@ impl StowBench {
         {
             asked.change = Some(self.split.click(target));
         }
+    }
+
+    /// Moves parts on their plates with the mouse. Returns true while a part
+    /// is being dragged.
+    fn drag_parts(&mut self, ui: &egui::Ui, response: &egui::Response, asked: &mut Asked) -> bool {
+        let Some(model) = self.session.model() else {
+            return false;
+        };
+        let seen = seen(&self.camera, response.rect, model);
+        let (is_dragging, command) = self.arrange.use_mouse(ui, response, &seen, model);
+        if command.is_some() && self.can_change() {
+            asked.change = command;
+        }
+        is_dragging
     }
 
     /// Places or takes away a connector where the face was clicked.
@@ -1080,6 +1107,7 @@ impl eframe::App for StowBench {
             self.camera = Camera::fitting(radius(model));
             self.resize.start_over();
             self.paint.forget_model();
+            self.arrange.forget_model();
             let title = text::window_title(&model.file_name);
             context.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
@@ -1213,9 +1241,25 @@ fn seen<'a>(camera: &'a Camera, rect: egui::Rect, model: &OpenModel) -> Seen<'a>
     }
 }
 
+/// What the view needs to know about a model before it changes.
+#[derive(Clone, Copy, Default)]
+struct Before {
+    middle: Vec3,
+    has_plates: bool,
+}
+
+impl Before {
+    fn of(model: &OpenModel) -> Self {
+        Self {
+            middle: Vec3::from(model.bounds.center()),
+            has_plates: model.model().plates.is_some(),
+        }
+    }
+}
+
 /// Half the length of the longest diagonal.
 fn radius(model: &OpenModel) -> f32 {
-    glam::Vec3::from(model.bounds.size()).length() / 2.0
+    Vec3::from(model.bounds.size()).length() / 2.0
 }
 
 fn pairs(ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]) {

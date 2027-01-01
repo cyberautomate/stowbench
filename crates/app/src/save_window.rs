@@ -1,7 +1,7 @@
 //! The window that asks how to save a copy.
 
 use eframe::egui::{self, RichText};
-use stowbench_engine::{Format, Loss, Slicer, has_parts_off_plates, losses};
+use stowbench_engine::{Format, Loss, Slicer, has_parts_off_plates, losses, misplaced_groups};
 
 use crate::look;
 use crate::session::OpenModel;
@@ -15,6 +15,8 @@ pub struct SaveWindow {
     only_shown: bool,
     /// True for one file for each print plate.
     by_plate: bool,
+    /// How many groups overlap another or hang off their plate.
+    misplaced: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,6 +51,7 @@ impl SaveWindow {
             slicer: Some(model.model().slicer.unwrap_or(Slicer::Bambu)),
             only_shown: false,
             by_plate: false,
+            misplaced: misplaced_groups(model.model()).len(),
         }
     }
 
@@ -86,7 +89,11 @@ impl SaveWindow {
                 }
             }
 
-            let has_plates = model.model().plates.is_some_and(|plates| plates.count > 1);
+            let has_plates = model
+                .model()
+                .plates
+                .as_ref()
+                .is_some_and(|plates| plates.count > 1);
             if has_plates {
                 ui.add_space(8.0);
                 ui.checkbox(&mut self.by_plate, text::SAVE_BY_PLATE)
@@ -94,6 +101,11 @@ impl SaveWindow {
                 if self.by_plate && has_parts_off_plates(model.model()) {
                     ui.label(RichText::new(text::SAVE_OFF_PLATES).small());
                 }
+            }
+            if self.misplaced > 0 {
+                ui.add_space(8.0);
+                let bad = ui.visuals().error_fg_color;
+                ui.label(RichText::new(text::save_misplaced(self.misplaced)).color(bad));
             }
             let by_plate = has_plates && self.by_plate;
             let losses: Vec<_> = losses(model.model(), self.format())

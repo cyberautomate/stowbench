@@ -415,20 +415,29 @@ Under **Add your own printer**, type a name and the three sizes, and press **Kee
 
 ## Arrange on print plates
 
-*Tickets: [spec](https://github.com/cyberautomate/stowbench/issues/61), [pack parts onto plates](https://github.com/cyberautomate/stowbench/issues/62)*
+*Tickets: [spec](https://github.com/cyberautomate/stowbench/issues/61), [pack parts onto plates](https://github.com/cyberautomate/stowbench/issues/62), [move parts by hand](https://github.com/cyberautomate/stowbench/issues/64)*
 
 **What you do:** choose **Arrange**, then your printer (the same list as Fit to printer). Set the gap, and choose **Each filament on its own plates** and **Lay flat** if you want them. Press **Arrange**. Only the shown parts are arranged. It is one step that **Undo** takes back.
 
 **What happens:**
 
-1. **What moves together.** The parts of one group move as one, keeping their places beside each other. With **Each filament on its own plates**, the parts of a group that share a filament move as one, so a split model's colors go to different plates.
+1. **What moves together.** The parts of one group move as one, keeping their places beside each other. With **Each filament on its own plates**, the parts of a group that share a filament move as one, so a split model's colors go to different plates. Each of those then becomes a group of its own, because a slicer keeps the parts of a group on one plate.
 2. **Lay flat.** If chosen, each of these is first turned onto its largest flat face: the largest set of triangles in one plane with the whole of it on one side, so it can rest there. A face smaller than 1% of the surface doesn't count, so a round or rippled part stays as it is.
 3. **The outline from above.** Each is seen from above on a grid of small squares: 256 across the plate's longer side, so a square is 0.7 mm on a 180 mm plate and 1.4 mm on a 360 mm one. Its triangles are drawn on a grid twice as fine, which is then turned and laid on the grid of squares. A square that the outline touches at all counts as filled, and the outline is grown by half the gap all round, so two outlines that don't overlap are at least the gap apart. The plate is likewise made smaller by half the gap, so nothing comes closer than the gap to its edge. This is done for 24 turns round the vertical, 15° apart, and turns that give the same outline are dropped.
 4. **Packing.** The largest outlines are placed first, so small parts fill what is left. With the color option, all of one filament is placed before the next, on plates of its own. Every plate remembers, for each column of squares, how high it is filled. An outline drops onto that, like a piece in a falling block game: it stops where the bottom of one of its columns rests on the filled height. StowBench tries every column and every turn on the first plate with room, and picks the spot where the top of the outline ends up lowest, then the one furthest to the left. If no plate has room, a new plate starts. An L-shape can drop into the corner of another, but nothing goes into a ring or under an overhang.
 5. **Placing.** Each part is turned, moved so its outline is at its spot, and lowered so the lowest point of its group is on the plate.
 6. **Too big.** Something taller than the printer, or wider than the plate in every turn, is listed in the panel and stays where it was.
 
-The plates sit side by side along X, with a fifth of a plate between them, as Bambu Studio draws them. The model remembers their size and number, and the view draws their outlines with numbers. Which plate a part is on follows from where it sits: the plate under the middle of its group, seen from above. Moving parts by hand comes in a [later ticket](https://github.com/cyberautomate/stowbench/issues/64).
+The plates sit side by side along X, with a fifth of a plate between them, as Bambu Studio draws them. The model remembers their size and number, and the view draws their outlines with numbers. Which plate a part is on follows from where it sits: the plate under the middle of its group, seen from above.
+
+**Moving parts by hand** (*ticket: [move parts by hand](https://github.com/cyberautomate/stowbench/issues/64)*):
+
+- **Picking up.** Pressing the left button on a part and dragging picks up its group. The spot under the mouse is found by following the line from the eye through the mouse to the first triangle it meets. The group then follows the mouse on the level of that spot, so the spot stays under the mouse however the view is turned. Its outline from above, the smallest shape with no dents round its points, is drawn where it would land. When the mouse is let go, the group moves by that much along the plates and keeps its height. Dropped just past the last plate, it adds a plate.
+- **Turning.** **Turn left** and **Turn right** turn the chosen group 15° round the vertical, through the middle of its box.
+- **Red outlines.** A group is outlined in red if its box isn't wholly on the plate under its middle, or if it overlaps another group. Overlaps are looked for only between groups whose boxes overlap: their triangles are drawn from above on a grid of 512 squares across the plate's longer side, and two groups that share a square overlap. So parts closer than one square, about half a millimetre on a 256 mm plate, count as touching.
+- **Remembered.** The model remembers which groups were moved by hand. With **Keep parts I moved where they are**, Arrange leaves them in place: each fills the columns of squares it covers, from the front of its plate up to its back, grown by half the gap, and the other parts drop in beside or behind them. A change that adds or takes away parts, such as a cut, forgets the list. It is not saved in the file.
+- **Undo.** Each move or turn is one step.
+- **The view** keeps the plates still on the screen after a move, even though the middle of the model has moved.
 
 **Saving the plates** (*ticket: [save plates for each slicer](https://github.com/cyberautomate/stowbench/issues/63)*):
 

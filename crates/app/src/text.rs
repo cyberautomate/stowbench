@@ -536,6 +536,8 @@ pub fn change(command: &Command) -> &'static str {
         Command::Connect { .. } => "connectors",
         Command::Fit { .. } => "fit to printer",
         Command::Arrange { .. } => "arrange",
+        Command::Move { shift, .. } if shift == &[0.0, 0.0] => "turn",
+        Command::Move { .. } => "move",
         Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
@@ -558,6 +560,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Connect { .. } => "Adding connectors…",
         Command::Fit { .. } => "Cutting to fit…",
         Command::Arrange { .. } => "Arranging…",
+        Command::Move { .. } => "Moving…",
         Command::Rename { .. } => "Renaming…",
     }
 }
@@ -653,6 +656,37 @@ pub const ARRANGE_LAY_FLAT: &str = "Lay flat";
 pub const ARRANGE_LAY_FLAT_HINT: &str = "Turns each part onto its largest flat face first. A part with no flat face it can rest on stays as it is.";
 pub const ARRANGE_TO_FIT: &str = "Cut them to fit…";
 pub const ARRANGE_BUTTON: &str = "Arrange";
+pub const ARRANGE_BY_HAND: &str = "Drag a part to move it, onto another plate too. Drop it just past the last plate to start a new one. Click a part to turn it.";
+pub const ARRANGE_KEEP: &str = "Keep parts I moved where they are";
+pub const ARRANGE_KEEP_HINT: &str =
+    "Arrange again lays out the other parts round the ones you moved by hand.";
+pub const ARRANGE_TURN_LEFT: &str = "Turn left";
+pub const ARRANGE_TURN_RIGHT: &str = "Turn right";
+pub const ARRANGE_TURN_HINT: &str = "Turns it 15° round the vertical, seen from above.";
+
+pub fn arrange_chosen(name: &str) -> String {
+    format!("Chosen: {name}")
+}
+
+pub fn arrange_misplaced(count: usize) -> String {
+    match count {
+        1 => String::from("1 part overlaps another or hangs off its plate. It is outlined in red."),
+        _ => format!(
+            "{count} parts overlap another or hang off their plate. They are outlined in red."
+        ),
+    }
+}
+
+pub fn save_misplaced(count: usize) -> String {
+    match count {
+        1 => String::from(
+            "1 part overlaps another or hangs off its plate, and would print that way. Arrange shows it in red.",
+        ),
+        _ => format!(
+            "{count} parts overlap another or hang off their plate, and would print that way. Arrange shows them in red."
+        ),
+    }
+}
 
 pub fn arrange_too_big(count: usize) -> String {
     match count {
