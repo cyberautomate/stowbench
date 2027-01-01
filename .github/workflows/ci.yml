@@ -20,13 +20,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      # Keeps the built libraries between runs, so only StowBench's own
+      # code is compiled again.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+      # cargo-about takes over three minutes to build, so keep the program.
       - uses: actions/cache@v6
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: windows-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          path: ~/.cargo/bin/cargo-about.exe
+          key: cargo-about-0.9.3-windows
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Check for mistakes
