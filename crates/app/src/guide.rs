@@ -65,12 +65,16 @@ pub const PAGES: &[(&str, &str)] = &[
         include_str!("../../../docs/guide/14-add-text.md"),
     ),
     (
-        "15-worked-example.md",
-        include_str!("../../../docs/guide/15-worked-example.md"),
+        "15-add-shapes.md",
+        include_str!("../../../docs/guide/15-add-shapes.md"),
     ),
     (
-        "16-messages.md",
-        include_str!("../../../docs/guide/16-messages.md"),
+        "16-worked-example.md",
+        include_str!("../../../docs/guide/16-worked-example.md"),
+    ),
+    (
+        "17-messages.md",
+        include_str!("../../../docs/guide/17-messages.md"),
     ),
 ];
 
@@ -99,6 +103,10 @@ pub const PICTURES: &[(&str, &[u8])] = &[
     (
         "pictures/add-text.png",
         include_bytes!("../../../docs/guide/pictures/add-text.png"),
+    ),
+    (
+        "pictures/add-shape.png",
+        include_bytes!("../../../docs/guide/pictures/add-shape.png"),
     ),
     (
         "pictures/arrange-by-hand.png",
@@ -776,7 +784,7 @@ mod tests {
             text::edit_not_a_font("…"),
             text::edit_font_unreadable("…", &io::Error::other("…")),
         ]);
-        let explained = normal(page("16-messages.md"));
+        let explained = normal(page("17-messages.md"));
         for message in messages {
             assert!(
                 explained.contains(&normal(&message)),

@@ -94,6 +94,8 @@ pub enum Command {
     },
     /// Adds raised or engraved text to a flat face.
     Text(crate::text::TextEdit),
+    /// Adds a box, cylinder, cone or sphere as a new part.
+    Shape(crate::shape::ShapeEdit),
     /// Makes a closed part of one color area, or of every color of some
     /// parts. Patches smaller than `merge_below` square millimetres take the
     /// color around them first.
@@ -254,6 +256,7 @@ impl Command {
         match self {
             Self::Move { group, shift, turn } => Ok(move_group(model, *group, *shift, *turn)),
             Self::Text(edit) => crate::text::add_text(model, edit),
+            Self::Shape(edit) => crate::shape::add_shape(model, edit),
             Self::Resize(factors) => resize(model, *factors),
             Self::Connect {
                 parts,
