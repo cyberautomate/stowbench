@@ -3,6 +3,7 @@
 use eframe::egui::{self, Key, RichText};
 use stowbench_engine::{Command, EditError};
 
+use crate::look;
 use crate::settings::Unit;
 use crate::text;
 
@@ -90,7 +91,7 @@ impl ResizeTool {
         check: impl Fn(&Command) -> Result<(), EditError>,
     ) -> Option<Command> {
         let size = size.map(f64::from);
-        ui.heading(text::TOOL_RESIZE);
+        look::heading(ui, text::TOOL_RESIZE);
         let was_in_proportion = self.in_proportion;
         ui.checkbox(&mut self.in_proportion, text::IN_PROPORTION)
             .on_hover_text(text::IN_PROPORTION_HINT);
@@ -145,7 +146,7 @@ impl ResizeTool {
         let mut apply = enter && can_apply;
         ui.horizontal(|ui| {
             ui.add_enabled_ui(can_apply, |ui| {
-                apply |= ui.button(text::RESIZE_APPLY).clicked();
+                apply |= ui.add(look::main_button(ui, text::RESIZE_APPLY)).clicked();
             });
             ui.add_enabled_ui(is_changed || problem.is_some(), |ui| {
                 if ui.button(text::RESIZE_RESET).clicked() {

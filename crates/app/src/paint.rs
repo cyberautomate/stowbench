@@ -9,6 +9,7 @@ use stowbench_engine::{
 
 use crate::app::{long_list, progress_bar};
 use crate::brush::{BrushTool, Seen};
+use crate::look;
 use crate::session::OpenModel;
 use crate::settings::Unit;
 use crate::text;
@@ -218,7 +219,7 @@ impl PaintTool {
         model: &mut OpenModel,
         unit: Unit,
     ) -> Option<PaletteStep> {
-        ui.heading(text::TOOL_PAINT);
+        look::heading(ui, text::TOOL_PAINT);
         let open = model;
         if open.is_busy()
             && let Some((command, progress)) = open.changing()
@@ -234,7 +235,7 @@ impl PaintTool {
         if model.palette.is_empty() {
             ui.label(text::PAINT_START_ABOUT);
             ui.add_space(4.0);
-            if !ui.button(text::PAINT_START).clicked() {
+            if !ui.add(look::main_button(ui, text::PAINT_START)).clicked() {
                 return None;
             }
             // The first is for the model itself, so paint with the second.
@@ -377,7 +378,7 @@ impl PaintTool {
         let changes = model
             .paint_preview()
             .is_some_and(|preview| preview.changes());
-        let button = ui.add_enabled(changes, egui::Button::new(text::BAND_PAINT));
+        let button = ui.add_enabled(changes, look::main_button(ui, text::BAND_PAINT));
         if button.clicked() {
             model.apply_paint();
         }

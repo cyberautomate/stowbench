@@ -21,6 +21,7 @@ use crate::cut::{CutAsk, CutTool};
 use crate::fit::{FitAsk, FitTool};
 use crate::guide::{EXAMPLE, Guide, GuideAsk};
 use crate::leave::{self, Leaving, Next, Step};
+use crate::look;
 use crate::paint::{PaintTool, PaletteStep, swatch};
 use crate::rebuild::RebuildTool;
 use crate::repair::RepairTool;
@@ -123,6 +124,7 @@ impl StowBench {
         crash::note_graphics(graphics.clone());
 
         let settings = Settings::load(context.storage);
+        look::apply(&context.egui_ctx);
         context.egui_ctx.set_theme(settings.theme);
         Ok(Self {
             settings,
@@ -302,7 +304,7 @@ impl StowBench {
     }
 
     fn tools(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         let size = [ui.available_width(), 32.0];
         asked.open |= ui
             .add_sized(size, egui::Button::new(text::OPEN_BUTTON))
@@ -346,8 +348,11 @@ impl StowBench {
                 });
             }
         });
-        ui.add_space(12.0);
-        ui.label(RichText::new(text::TOOLS).strong());
+        ui.add_space(16.0);
+        look::group_title(ui, text::TOOLS);
+        ui.add_space(-2.0);
+        // Rows close together, so the list reads as one block.
+        ui.spacing_mut().item_spacing.y = 2.0;
         for (tool, name) in [
             (Tool::View, text::TOOL_VIEW),
             (Tool::Resize, text::TOOL_RESIZE),
@@ -361,23 +366,37 @@ impl StowBench {
             (Tool::Fit, text::TOOL_FIT),
             (Tool::Arrange, text::TOOL_ARRANGE),
         ] {
-            ui.selectable_value(&mut self.tool, tool, name);
-        }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(8.0);
-            // From the bottom up, so the last comes first.
-            if ui.button(text::ABOUT).clicked() {
-                self.is_about_open = true;
+            let width = ui.available_width();
+            let chosen = self.tool == tool;
+            let row = egui::Button::selectable(chosen, name)
+                .min_size(egui::vec2(width, 32.0))
+                .right_text("");
+            if ui.add(row).clicked() {
+                self.tool = tool;
             }
-            if ui
-                .button(text::GUIDE)
+        }
+        // At the bottom of the panel: two rows of buttons.
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let below = 2.0 * 28.0 + ui.spacing().item_spacing.y + 12.0;
+        ui.add_space((ui.available_height() - below).max(8.0));
+        let size = egui::vec2(ui.available_width(), 28.0);
+        let settings = egui::Button::new(text::SETTINGS).min_size(size);
+        egui::containers::menu::MenuButton::from_button(settings).ui(ui, |ui| self.settings(ui));
+        ui.columns_const(|[left, right]| {
+            let size = [left.available_width(), 28.0];
+            if left
+                .add_sized(size, egui::Button::new(text::GUIDE))
                 .on_hover_text(text::GUIDE_HINT)
                 .clicked()
             {
                 self.is_guide_open = !self.is_guide_open;
             }
-            ui.add_space(4.0);
-            self.settings(ui);
+            if right
+                .add_sized(size, egui::Button::new(text::ABOUT))
+                .clicked()
+            {
+                self.is_about_open = true;
+            }
         });
     }
 
@@ -388,28 +407,24 @@ impl StowBench {
             (egui::ThemePreference::Light, text::THEME_LIGHT),
             (egui::ThemePreference::Dark, text::THEME_DARK),
         ];
-        let chosen = themes.iter().find(|(choice, _)| choice == theme);
         let before = *theme;
         let label = |name: &str| RichText::new(name).strong();
-        egui::ComboBox::from_id_salt("theme")
-            .width(ui.available_width())
-            .selected_text(chosen.map_or("", |(_, name)| name))
-            .show_ui(ui, |ui| {
-                for (choice, name) in themes {
-                    ui.selectable_value(theme, choice, name);
-                }
-            });
+        ui.set_min_width(150.0);
+        ui.label(label(text::THEME));
+        // Rows rather than a drop-down list, which would close the menu.
+        for (choice, name) in themes {
+            ui.selectable_value(theme, choice, name);
+        }
         if *theme != before {
             ui.ctx().set_theme(*theme);
         }
-        ui.label(label(text::THEME));
-        ui.add_space(4.0);
+        ui.add_space(8.0);
+        ui.label(label(text::UNIT));
         ui.horizontal(|ui| {
             for unit in [Unit::Millimetres, Unit::Inches] {
                 ui.selectable_value(&mut self.settings.unit, unit, unit.symbol());
             }
         });
-        ui.label(label(text::UNIT));
     }
 
     /// Changes the model, and everything that depends on it.
@@ -465,162 +480,132 @@ impl StowBench {
     }
 
     fn details(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
-        ui.add_space(8.0);
-        ui.heading(text::MODEL);
+        ui.add_space(10.0);
         let can_change = self.can_change();
         let is_opening = self.session.opening().is_some();
         let Some(model) = self.session.model_mut() else {
+            look::heading(ui, text::MODEL);
             ui.label(text::NO_MODEL);
             return;
         };
         let unit = self.settings.unit;
         let size = model.bounds.size();
-        let [width, depth, height] = size.map(|length| unit.length(length.into()));
-        ui.label(text::FILE);
-        ui.add(egui::Label::new(RichText::new(&model.file_name).strong()).truncate())
+        let [width, depth, height] = size.map(|length| unit.number(length.into()));
+        ui.add(egui::Label::new(RichText::new(&model.file_name).heading().strong()).truncate())
             .on_hover_text(&model.file_name);
-        ui.add_space(4.0);
-        pairs(
-            ui,
-            "size",
-            &[
-                (text::WIDTH, &width),
-                (text::DEPTH, &depth),
-                (text::HEIGHT, &height),
-                (
-                    text::TRIANGLES,
-                    &text::count(model.model().triangle_count()),
-                ),
-            ],
-        );
+        let triangles = model.model().triangle_count();
+        let sizes = text::model_size(&width, &depth, &height, unit.symbol(), triangles);
+        ui.label(RichText::new(sizes).weak())
+            .on_hover_text(text::MODEL_SIZE_HINT);
         if model.model().triangle_count() > MOST_SMOOTH_TRIANGLES {
             ui.add_space(4.0);
             let color = ui.visuals().warn_fg_color;
             let warning = text::large_model(MOST_SMOOTH_TRIANGLES);
             ui.label(RichText::new(warning).color(color));
         }
-        // Above the mesh check, because that gets longer when a loose piece is
-        // chosen here.
-        if self.tool == Tool::Repair {
-            ui.add_space(16.0);
-            let (check, camera) = (&mut self.check, &mut self.camera);
-            ui.add_enabled_ui(!is_opening, |ui| {
-                asked.change = self.repair.show(ui, model, check, camera, unit);
-            });
-        }
-        if self.tool == Tool::Rebuild {
-            ui.add_space(16.0);
-            ui.add_enabled_ui(!is_opening, |ui| {
-                asked.change = self.rebuild.show(ui, model, unit);
-            });
-        }
-        if self.tool == Tool::Simplify {
-            ui.add_space(16.0);
-            ui.add_enabled_ui(!is_opening, |ui| {
-                (asked.change, asked.apply_preview) = self.simplify.show(ui, model, unit);
-            });
-        }
-        if self.tool == Tool::Paint {
-            ui.add_space(16.0);
-            ui.add_enabled_ui(!is_opening, |ui| {
-                asked.palette = self.paint.show(ui, model, unit);
-            });
-        }
-        if self.tool == Tool::Cut {
-            ui.add_space(16.0);
-            ui.add_enabled_ui(!is_opening, |ui| match self.cut.show(ui, model, unit) {
-                Some(CutAsk::Cut(command)) => asked.change = Some(command),
-                Some(CutAsk::Repair) => self.tool = Tool::Repair,
-                None => {}
-            });
-        }
-        if self.tool == Tool::Connect {
-            ui.add_space(16.0);
-            ui.add_enabled_ui(!is_opening, |ui| match self.connect.show(ui, model, unit) {
-                Some(ConnectAsk::Connect(command)) => asked.change = Some(command),
-                Some(ConnectAsk::SaveTest(peg)) => asked.save_test = Some(peg),
-                None => {}
-            });
-        }
-        if self.tool == Tool::Fit {
-            ui.add_space(16.0);
-            let peg = *self.connect.peg();
-            ui.add_enabled_ui(!is_opening, |ui| {
-                match self.fit.show(ui, model, unit, &peg) {
-                    Some(FitAsk::Fit(command)) => asked.change = Some(command),
-                    Some(FitAsk::Repair) => self.tool = Tool::Repair,
-                    None => {}
+        // The tool's settings come first, in a box of their own, above the
+        // mesh check, because that gets longer when a loose piece is chosen in
+        // Repair.
+        if self.tool != Tool::View {
+            ui.add_space(12.0);
+            look::card(ui, |ui| {
+                if self.tool == Tool::Repair {
+                    let (check, camera) = (&mut self.check, &mut self.camera);
+                    ui.add_enabled_ui(!is_opening, |ui| {
+                        asked.change = self.repair.show(ui, model, check, camera, unit);
+                    });
+                }
+                if self.tool == Tool::Rebuild {
+                    ui.add_enabled_ui(!is_opening, |ui| {
+                        asked.change = self.rebuild.show(ui, model, unit);
+                    });
+                }
+                if self.tool == Tool::Simplify {
+                    ui.add_enabled_ui(!is_opening, |ui| {
+                        (asked.change, asked.apply_preview) = self.simplify.show(ui, model, unit);
+                    });
+                }
+                if self.tool == Tool::Paint {
+                    ui.add_enabled_ui(!is_opening, |ui| {
+                        asked.palette = self.paint.show(ui, model, unit);
+                    });
+                }
+                if self.tool == Tool::Cut {
+                    ui.add_enabled_ui(!is_opening, |ui| match self.cut.show(ui, model, unit) {
+                        Some(CutAsk::Cut(command)) => asked.change = Some(command),
+                        Some(CutAsk::Repair) => self.tool = Tool::Repair,
+                        None => {}
+                    });
+                }
+                if self.tool == Tool::Connect {
+                    ui.add_enabled_ui(!is_opening, |ui| match self.connect.show(ui, model, unit) {
+                        Some(ConnectAsk::Connect(command)) => asked.change = Some(command),
+                        Some(ConnectAsk::SaveTest(peg)) => asked.save_test = Some(peg),
+                        None => {}
+                    });
+                }
+                if self.tool == Tool::Fit {
+                    let peg = *self.connect.peg();
+                    ui.add_enabled_ui(!is_opening, |ui| {
+                        match self.fit.show(ui, model, unit, &peg) {
+                            Some(FitAsk::Fit(command)) => asked.change = Some(command),
+                            Some(FitAsk::Repair) => self.tool = Tool::Repair,
+                            None => {}
+                        }
+                    });
+                }
+                if self.tool == Tool::Arrange {
+                    ui.add_enabled_ui(!is_opening, |ui| {
+                        match self.arrange.show(ui, model, unit, &mut self.fit) {
+                            Some(ArrangeAsk::Arrange(command)) => asked.change = Some(command),
+                            Some(ArrangeAsk::Fit) => self.tool = Tool::Fit,
+                            None => {}
+                        }
+                    });
+                }
+                if self.tool == Tool::Split {
+                    ui.add_enabled_ui(!is_opening, |ui| match self.split.show(ui, model, unit) {
+                        Some(SplitAsk::Split(command)) => asked.change = Some(command),
+                        Some(SplitAsk::Repair) => self.tool = Tool::Repair,
+                        None => {}
+                    });
+                }
+                if self.tool == Tool::Resize {
+                    let now = Arc::clone(model.model());
+                    let has_hidden = model.visible.contains(&false);
+                    ui.add_enabled_ui(can_change, |ui| {
+                        asked.change = self
+                            .resize
+                            .show(ui, size, unit, |change| change.run(&now).map(drop));
+                    });
+                    if has_hidden {
+                        ui.label(RichText::new(text::RESIZE_HIDDEN).small());
+                    }
                 }
             });
         }
-        if self.tool == Tool::Arrange {
-            ui.add_space(16.0);
-            ui.add_enabled_ui(!is_opening, |ui| {
-                match self.arrange.show(ui, model, unit, &mut self.fit) {
-                    Some(ArrangeAsk::Arrange(command)) => asked.change = Some(command),
-                    Some(ArrangeAsk::Fit) => self.tool = Tool::Fit,
-                    None => {}
-                }
-            });
-        }
-        if self.tool == Tool::Split {
-            ui.add_space(16.0);
-            ui.add_enabled_ui(!is_opening, |ui| match self.split.show(ui, model, unit) {
-                Some(SplitAsk::Split(command)) => asked.change = Some(command),
-                Some(SplitAsk::Repair) => self.tool = Tool::Repair,
-                None => {}
-            });
-        }
-        ui.add_space(16.0);
+        section_line(ui);
         if self.check.show(ui, model, &mut self.camera) {
             let context = ui.ctx().clone();
             model.start_check(move || context.request_repaint());
         }
-        if self.tool == Tool::Resize {
-            ui.add_space(16.0);
-            let now = Arc::clone(model.model());
-            let has_hidden = model.visible.contains(&false);
-            ui.add_enabled_ui(can_change, |ui| {
-                asked.change = self
-                    .resize
-                    .show(ui, size, unit, |change| change.run(&now).map(drop));
-            });
-            if has_hidden {
-                ui.label(RichText::new(text::RESIZE_HIDDEN).small());
-            }
-        }
         for note in &model.notes {
             ui.add_space(4.0);
-            ui.label(RichText::new(note).small());
+            ui.label(RichText::new(note).small().weak());
         }
         // The paint tool has a list of its own.
         if !model.model().palette.is_empty() && self.tool != Tool::Paint {
-            ui.add_space(16.0);
+            section_line(ui);
             filament_list(ui, model);
         }
         if model.model().parts.len() > 1 {
-            ui.add_space(16.0);
+            section_line(ui);
             if let Some(command) = part_list(ui, model, &mut self.chosen_part, &mut self.part_name)
             {
                 asked.change = Some(command);
             }
         }
-
-        ui.add_space(16.0);
-        ui.heading(text::VIEW);
-        let fit = ui
-            .button(text::FIT_BUTTON)
-            .on_hover_text(text::FIT_HINT)
-            .clicked();
-        if fit {
-            self.camera.reset();
-        }
-        ui.add_space(4.0);
-        if self.tool == Tool::Paint && self.paint.has_brush() {
-            pairs(ui, "controls", &text::BRUSH_CONTROLS);
-        } else {
-            pairs(ui, "controls", &text::CONTROLS);
-        }
+        ui.add_space(12.0);
     }
 
     /// Returns true if the person asked to choose a file.
@@ -709,8 +694,9 @@ impl StowBench {
                     }
                 }
             }
+            self.view_corner(ui, rect);
             if response.has_focus() {
-                let stroke = ui.visuals().selection.stroke;
+                let stroke = ui.visuals().widgets.hovered.bg_stroke;
                 ui.painter()
                     .rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
             }
@@ -720,7 +706,7 @@ impl StowBench {
                 ui.label(RichText::new(text::EMPTY_TITLE).size(24.0));
                 ui.label(text::EMPTY_BODY);
                 ui.add_space(12.0);
-                choose = ui.button(text::OPEN_BUTTON).clicked();
+                choose = ui.add(look::main_button(ui, text::OPEN_BUTTON)).clicked();
             });
         }
 
@@ -805,6 +791,39 @@ impl StowBench {
             );
         }
         choose
+    }
+
+    /// The button that fits the model to the window, in a corner of the 3D
+    /// view, and a line on how to move around, with every key on hover.
+    fn view_corner(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let margin = 12.0;
+        let size = egui::vec2(120.0, 28.0);
+        let place = egui::Rect::from_min_size(
+            rect.right_bottom() - size - egui::vec2(margin, margin),
+            size,
+        );
+        let fit = ui
+            .put(place, egui::Button::new(text::FIT_BUTTON))
+            .on_hover_text(text::FIT_HINT);
+        if fit.clicked() {
+            self.camera.reset();
+        }
+        let has_brush = self.tool == Tool::Paint && self.paint.has_brush();
+        let (tip, controls): (&str, &[(&str, &str)]) = if has_brush {
+            (text::BRUSH_VIEW_TIP, &text::BRUSH_CONTROLS)
+        } else {
+            (text::VIEW_TIP, &text::CONTROLS)
+        };
+        let width = (rect.width() - size.x - 3.0 * margin).max(0.0);
+        let line = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + margin, place.top()),
+            egui::vec2(width, size.y),
+        );
+        let label = egui::Label::new(RichText::new(tip).small().weak())
+            .truncate()
+            .sense(Sense::hover());
+        ui.put(line, label)
+            .on_hover_ui(|ui| pairs(ui, "controls", controls));
     }
 
     /// Fills the area that was clicked.
@@ -1099,17 +1118,16 @@ impl eframe::App for StowBench {
 
         egui::Panel::left("tools")
             .resizable(false)
-            .exact_size(152.0)
+            .exact_size(176.0)
             .show(ui, |ui| self.tools(ui, &mut asked));
         egui::Panel::right("details")
-            .default_size(250.0)
-            .size_range(220.0..=400.0)
+            .default_size(280.0)
+            .size_range(240.0..=420.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.details(ui, &mut asked));
             });
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            let background = ui.visuals().extreme_bg_color;
-            ui.painter().rect_filled(ui.max_rect(), 0.0, background);
+            look::view_background(ui, ui.max_rect());
             asked.open |= self.model_view(ui, &mut asked);
         });
 
@@ -1207,15 +1225,42 @@ fn pairs(ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]) {
 
 /// Every filament in the palette, with its color and number.
 fn filament_list(ui: &mut egui::Ui, model: &OpenModel) {
-    ui.heading(text::FILAMENTS);
-    long_list(ui, "filaments", model.model().palette.len(), |ui, index| {
-        let filament = &model.model().palette[index];
-        ui.horizontal(|ui| {
-            swatch(ui, filament.color);
-            let name = text::filament(index + 1, filament.name.as_deref());
-            ui.label(&name).on_hover_text(&name);
+    let palette = &model.model().palette;
+    section(ui, text::FILAMENTS, palette.len(), |ui| {
+        long_list(ui, "filaments", palette.len(), |ui, index| {
+            let filament = &palette[index];
+            ui.horizontal(|ui| {
+                swatch(ui, filament.color);
+                let name = text::filament(index + 1, filament.name.as_deref());
+                ui.label(&name).on_hover_text(&name);
+            });
         });
     });
+}
+
+/// A thin line between the parts of the panel.
+fn section_line(ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(4.0);
+}
+
+/// A part of the panel that opens with a click on its title, with a count
+/// beside the title. It starts closed, to keep the panel short.
+fn section<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    count: usize,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let header = RichText::new(format!("{title}  {}", text::count(count)))
+        .strong()
+        .size(14.5);
+    egui::CollapsingHeader::new(header)
+        .id_salt(title)
+        .default_open(false)
+        .show(ui, contents)
+        .body_returned
 }
 
 /// A list that scrolls when it is long. Only the rows that can be seen are
@@ -1277,10 +1322,20 @@ fn part_list(
     chosen_part: &mut Option<usize>,
     part_name: &mut Option<String>,
 ) -> Option<Command> {
-    ui.horizontal(|ui| {
-        ui.heading(text::PARTS);
-        ui.label(text::count(model.model().parts.len()));
-    });
+    let count = model.model().parts.len();
+    section(ui, text::PARTS, count, |ui| {
+        part_rows(ui, model, chosen_part, part_name)
+    })
+    .flatten()
+}
+
+/// The rows of the list of parts, with a box for a new name under them.
+fn part_rows(
+    ui: &mut egui::Ui,
+    model: &mut OpenModel,
+    chosen_part: &mut Option<usize>,
+    part_name: &mut Option<String>,
+) -> Option<Command> {
     ui.horizontal(|ui| {
         if ui.button(text::SHOW_ALL).clicked() {
             model.visible.fill(true);

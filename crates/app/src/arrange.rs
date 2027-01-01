@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, RichText, Stroke};
+use eframe::egui::{self, RichText, Stroke};
 use glam::{DVec3, Mat4};
 use stowbench_engine::{Arrange, Command, GAP, Model, too_big_to_arrange};
 
 use crate::app::progress_bar;
 use crate::brush::on_screen;
 use crate::fit::FitTool;
+use crate::look;
 use crate::session::OpenModel;
 use crate::settings::Unit;
 use crate::text;
@@ -30,8 +31,6 @@ pub enum ArrangeAsk {
     Arrange(Command),
     Fit,
 }
-
-const PLATE_COLOR: Color32 = Color32::from_rgb(120, 130, 150);
 
 impl Default for ArrangeTool {
     fn default() -> Self {
@@ -87,7 +86,7 @@ impl ArrangeTool {
         unit: Unit,
         fit: &mut FitTool,
     ) -> Option<ArrangeAsk> {
-        ui.heading(text::TOOL_ARRANGE);
+        look::heading(ui, text::TOOL_ARRANGE);
         ui.label(text::ARRANGE_ABOUT);
         ui.add_space(4.0);
         if let Some((command, progress)) = model.changing() {
@@ -146,7 +145,7 @@ impl ArrangeTool {
         }
         let can_arrange = parts.len() > too_big.len();
         if ui
-            .add_enabled(can_arrange, egui::Button::new(text::ARRANGE_BUTTON))
+            .add_enabled(can_arrange, look::main_button(ui, text::ARRANGE_BUTTON))
             .clicked()
         {
             asked = Some(ArrangeAsk::Arrange(Command::Arrange { parts, options }));
@@ -165,6 +164,7 @@ pub fn draw_plates(ui: &egui::Ui, rect: egui::Rect, model: &OpenModel, to_screen
     let high = DVec3::from(bounds.max.map(f64::from));
     let middle = (low + high) / 2.0;
     let painter = ui.painter_at(rect);
+    let color = look::accent(ui).gamma_multiply(0.8);
     let place =
         |x: f64, y: f64| on_screen(to_screen, rect, (DVec3::new(x, y, 0.0) - middle).as_vec3());
     let [width, depth] = plates.size;
@@ -180,10 +180,7 @@ pub fn draw_plates(ui: &egui::Ui, rect: egui::Rect, model: &OpenModel, to_screen
         .filter_map(|(x, y)| place(x, y))
         .collect();
         if corners.len() == 4 {
-            painter.add(egui::Shape::closed_line(
-                corners,
-                Stroke::new(1.5, PLATE_COLOR),
-            ));
+            painter.add(egui::Shape::closed_line(corners, Stroke::new(1.5, color)));
         }
         if let Some(spot) = place(start, -0.04 * depth) {
             painter.text(
@@ -191,7 +188,7 @@ pub fn draw_plates(ui: &egui::Ui, rect: egui::Rect, model: &OpenModel, to_screen
                 egui::Align2::LEFT_TOP,
                 text::arrange_plate(plate + 1),
                 egui::FontId::proportional(13.0),
-                PLATE_COLOR,
+                color,
             );
         }
     }

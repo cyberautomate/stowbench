@@ -3,6 +3,7 @@
 use eframe::egui::{self, RichText};
 use stowbench_engine::{Format, Slicer, losses};
 
+use crate::look;
 use crate::session::OpenModel;
 use crate::text;
 
@@ -52,7 +53,7 @@ impl SaveWindow {
         let mut answer = Answer::Undecided;
         let window = egui::Modal::new(egui::Id::unique("save")).show(context, |ui| {
             ui.set_width(400.0);
-            ui.heading(text::SAVE_TITLE);
+            look::heading(ui, text::SAVE_TITLE);
             ui.add_space(8.0);
             ui.label(RichText::new(text::SAVE_TYPE).strong());
             for (kind, name) in [

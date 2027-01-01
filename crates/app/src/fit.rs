@@ -13,6 +13,7 @@ use stowbench_engine::{
 
 use crate::app::progress_bar;
 use crate::brush::on_screen;
+use crate::look;
 use crate::session::{CheckState, OpenModel};
 use crate::settings::Unit;
 use crate::text;
@@ -198,7 +199,7 @@ impl FitTool {
         unit: Unit,
         peg: &Peg,
     ) -> Option<FitAsk> {
-        ui.heading(text::TOOL_FIT);
+        look::heading(ui, text::TOOL_FIT);
         ui.label(text::FIT_ABOUT);
         ui.add_space(4.0);
         if let Some((command, progress)) = model.changing() {
@@ -278,7 +279,7 @@ impl FitTool {
         }
         ui.add_space(4.0);
         if ui
-            .add_enabled(can_cut, egui::Button::new(text::FIT_CUT_BUTTON))
+            .add_enabled(can_cut, look::main_button(ui, text::FIT_CUT_BUTTON))
             .clicked()
         {
             return Some(FitAsk::Fit(Command::Fit {

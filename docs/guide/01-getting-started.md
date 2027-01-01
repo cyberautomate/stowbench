@@ -21,9 +21,9 @@ StowBench can't tell you about new versions, because it never goes online. Watch
 
 ## The window
 
-- **Left:** the buttons to open and save, **Undo** and **Redo**, and the tools. At the bottom are the unit (millimetres or inches), the theme (light or dark), **Guide** and **About**.
-- **Middle:** the model. Turn it, move it and zoom in.
-- **Right:** the size of the model, the tool you chose, the mesh check, the filaments and the parts.
+- **Left:** the buttons to open and save, **Undo** and **Redo**, and the tools. The chosen tool is marked in a warm color. At the bottom are **Settings** (the unit and the theme), **Guide** and **About**.
+- **Middle:** the model. Turn it, move it and zoom in. A line at the bottom says how, and **Fit to window** brings the whole model back.
+- **Right:** the name and size of the model, then the settings of the tool you chose in a box of their own, with its main button in the warm color. Under that are the mesh check, and the filaments and parts, which open with a click on their title.
 
 ## What to do first
 

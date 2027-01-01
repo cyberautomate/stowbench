@@ -52,6 +52,7 @@ To run the tests, use `cargo test`.
 | [Speed](docs/speed.md) | How large a model can be, and how to test your own computer |
 | [Making a release](docs/release.md) | How the installer and the zip are made and checked, and the manual checks before a release |
 | [Architecture](docs/architecture.md) | How the program is put together |
+| [How it looks](docs/design.md) | The colors, font and layout of the app, and why |
 | [Glossary](GLOSSARY.md) | The words used in the app, the docs and the tickets |
 | [Decision records](docs/adr/) | Why the big choices were made |
 | [Contributing](CONTRIBUTING.md) | How work is planned, written up and reviewed |

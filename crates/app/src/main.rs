@@ -15,6 +15,7 @@ mod cut;
 mod fit;
 mod guide;
 mod leave;
+mod look;
 mod paint;
 mod rebuild;
 mod repair;

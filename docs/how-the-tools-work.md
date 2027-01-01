@@ -25,9 +25,9 @@ That is why holes matter. If the skin has a gap, there is no clear inside, and t
 
 *Tickets: [open STL](https://github.com/cyberautomate/stowbench/issues/11), [open OBJ and 3MF](https://github.com/cyberautomate/stowbench/issues/12), [show colors](https://github.com/cyberautomate/stowbench/issues/15), [large models](https://github.com/cyberautomate/stowbench/issues/19)*
 
-**What you do:** press Open, or drop a file on the window. Turn, pan and zoom with the mouse. If the file has more than one part, they are listed by name on the right. Clear the box beside a part to hide it.
+**What you do:** press Open, or drop a file on the window. Turn, pan and zoom with the mouse. If the file has more than one part, they are listed by name on the right, under **Parts**, which opens with a click. Clear the box beside a part to hide it.
 
-The tools are listed on the left, the model is in the middle, and the options for the current tool are on the right. The app follows the Windows light or dark setting, and shows sizes in millimetres. At the bottom left you can choose inches, or a light or dark look that stays the same. The app remembers both choices.
+The tools are listed on the left, the model is in the middle, and the options for the current tool are on the right. The app follows the Windows light or dark setting, and shows sizes in millimetres. Under **Settings** at the bottom left you can choose inches, or a light or dark look that stays the same. The app remembers both choices. How the app looks, and why, is in [the design notes](design.md).
 
 **What happens:**
 
@@ -96,7 +96,7 @@ If a copy is still being saved, the app waits for it. If saving fails or you can
 
 **What you do:** choose **Resize** on the left. Type an exact width, depth or height, or a percentage. The new size is shown under the boxes. Press **Resize**, or Enter, to apply it.
 
-You can add the unit yourself, such as `80mm` or `3in`. Without one, the app uses the unit chosen at the bottom left. Both `12.5` and `12,5` work.
+You can add the unit yourself, such as `80mm` or `3in`. Without one, the app uses the unit chosen under **Settings**. Both `12.5` and `12,5` work.
 
 **What happens:**
 

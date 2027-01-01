@@ -226,17 +226,14 @@ pub const DROP_NOW: &str = "Drop the file to open it";
 
 pub const MODEL: &str = "Model";
 pub const NO_MODEL: &str = "Nothing is open yet.";
-pub const FILE: &str = "File";
 pub const WIDTH: &str = "Width (X)";
 pub const DEPTH: &str = "Depth (Y)";
 pub const HEIGHT: &str = "Height (Z)";
-pub const TRIANGLES: &str = "Triangles";
 pub const FILAMENTS: &str = "Filaments";
 pub const PARTS: &str = "Parts";
 pub const SHOW_ALL: &str = "Show all";
 pub const HIDE_ALL: &str = "Hide all";
 
-pub const VIEW: &str = "View";
 pub const FIT_BUTTON: &str = "Fit to window";
 pub const FIT_HINT: &str = "Home";
 pub const CONTROLS: [(&str, &str); 4] = [
@@ -254,6 +251,12 @@ pub const BRUSH_CONTROLS: [(&str, &str); 5] = [
     ("Reset", "Home"),
 ];
 pub const VIEW_LABEL: &str = "3D view of the model";
+/// A line in a corner of the 3D view.
+pub const VIEW_TIP: &str = "Drag to turn · Right-drag to move · Wheel to zoom";
+pub const BRUSH_VIEW_TIP: &str =
+    "Right-drag to turn · Shift+right-drag to move · Shift+wheel for brush size";
+pub const SETTINGS: &str = "Settings";
+pub const MODEL_SIZE_HINT: &str = "Width (X) × depth (Y) × height (Z), and the number of triangles";
 
 pub const DISMISS: &str = "Close";
 
@@ -692,6 +695,15 @@ pub fn fit_peg(peg: &Peg, unit: Unit) -> String {
         "{shape} pegs, {} wide, in holes {} deep. Change them in Connectors. Faces without room get none.",
         unit.length(peg.width),
         unit.length(peg.depth)
+    )
+}
+
+/// The size of the model on one line, such as "120 × 80 × 45 mm · 5,292
+/// triangles".
+pub fn model_size(width: &str, depth: &str, height: &str, unit: &str, triangles: usize) -> String {
+    format!(
+        "{width} × {depth} × {height} {unit} · {} triangles",
+        count(triangles)
     )
 }
 
