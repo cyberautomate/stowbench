@@ -96,6 +96,8 @@ pub enum Command {
     Text(crate::text::TextEdit),
     /// Adds a box, cylinder, cone or sphere as a new part.
     Shape(crate::shape::ShapeEdit),
+    /// Cuts a round or square hole into a flat face.
+    Hole(crate::hole::HoleEdit),
     /// Makes a closed part of one color area, or of every color of some
     /// parts. Patches smaller than `merge_below` square millimetres take the
     /// color around them first.
@@ -169,6 +171,12 @@ pub enum EditError {
     TextNearEdge,
     /// Engraved text that would come out of the part somewhere else.
     TextBreaksThrough,
+    /// A hole too near the edge of its face.
+    HoleNearEdge,
+    /// A hole that would come out of the part somewhere else.
+    HoleBreaksThrough,
+    /// A hole all the way through with no flat face straight opposite.
+    NoFarFace,
 }
 
 impl fmt::Display for EditError {
@@ -222,6 +230,15 @@ impl fmt::Display for EditError {
             Self::TextBreaksThrough => {
                 "The engraving would come out of the part somewhere else, because the part is too thin there. Choose a smaller depth."
             }
+            Self::HoleNearEdge => {
+                "The hole would be too near the edge of the face, or off it. Make it smaller, or move it further in."
+            }
+            Self::HoleBreaksThrough => {
+                "The hole would come out of the part somewhere else, because the part is too thin there. Choose a smaller depth, or make it go all the way through."
+            }
+            Self::NoFarFace => {
+                "A hole all the way through must come out on a flat face straight opposite the one you clicked, and there isn't one. Choose a depth instead."
+            }
         })
     }
 }
@@ -257,6 +274,7 @@ impl Command {
             Self::Move { group, shift, turn } => Ok(move_group(model, *group, *shift, *turn)),
             Self::Text(edit) => crate::text::add_text(model, edit),
             Self::Shape(edit) => crate::shape::add_shape(model, edit),
+            Self::Hole(edit) => crate::hole::add_hole(model, edit),
             Self::Resize(factors) => resize(model, *factors),
             Self::Connect {
                 parts,
@@ -268,6 +286,7 @@ impl Command {
                 ConnectError::NearEdge => EditError::NearEdge,
                 ConnectError::BreaksThrough => EditError::BreaksThrough,
                 ConnectError::Overlap => EditError::Overlap,
+                ConnectError::NoFarFace => EditError::BreaksThrough,
             }),
             Self::Fit {
                 cuts,

@@ -1,5 +1,5 @@
 //! The edit tool: text, raised or engraved, on a flat face of the model,
-//! and simple shapes on a face or alone.
+//! simple shapes on a face or alone, and holes.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -7,8 +7,8 @@ use std::sync::Arc;
 use eframe::egui::{self, PointerButton, RichText, Stroke};
 use glam::{DVec3, Mat4};
 use stowbench_engine::{
-    Command, FilamentNumber, FontData, Model, OnFace, Plane, Shape, ShapeEdit, Target, TextEdit,
-    add_shape, letter_outlines,
+    Command, FilamentNumber, FontData, HoleEdit, HoleShape, Model, OnFace, Plane, Shape, ShapeEdit,
+    Target, TextEdit, add_hole, add_shape, letter_outlines,
 };
 
 use crate::app::progress_bar;
@@ -33,7 +33,11 @@ type ShapePreview = (ShapeEdit, Result<Vec<Vec<[f64; 3]>>, String>);
 enum Adds {
     Text,
     Shape,
+    Hole,
 }
+
+/// The hole as it would be cut, and its outline or why it can't be.
+type HolePreview = (HoleEdit, Result<Vec<[f64; 3]>, String>);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -78,6 +82,14 @@ pub struct EditTool {
     /// The shape goes on the plate beside the model, not on a face.
     alone: bool,
     shape_preview: Option<ShapePreview>,
+    /// Round holes, or square ones.
+    hole_round: bool,
+    hole_diameter: f64,
+    hole_side: f64,
+    /// All the way through, or to `hole_depth`.
+    hole_through: bool,
+    hole_depth: f64,
+    hole_preview: Option<HolePreview>,
 }
 
 /// Text placed on a face, not yet added.
@@ -121,6 +133,12 @@ impl Default for EditTool {
             sphere_diameter: 20.0,
             alone: false,
             shape_preview: None,
+            hole_round: true,
+            hole_diameter: 5.0,
+            hole_side: 5.0,
+            hole_through: true,
+            hole_depth: 5.0,
+            hole_preview: None,
         }
     }
 }
@@ -249,10 +267,13 @@ impl EditTool {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.adds, Adds::Text, text::EDIT_ADDS_TEXT);
             ui.selectable_value(&mut self.adds, Adds::Shape, text::EDIT_ADDS_SHAPE);
+            ui.selectable_value(&mut self.adds, Adds::Hole, text::EDIT_ADDS_HOLE);
         });
         ui.add_space(4.0);
-        if self.adds == Adds::Shape {
-            return self.show_shape(ui, model, unit);
+        match self.adds {
+            Adds::Shape => return self.show_shape(ui, model, unit),
+            Adds::Hole => return self.show_hole(ui, model, unit),
+            Adds::Text => {}
         }
         let mut asked = None;
         ui.label(RichText::new(text::EDIT_TEXT).strong());
@@ -340,6 +361,117 @@ impl EditTool {
             self.placed = None;
         }
         asked
+    }
+
+    /// The hole as it would be cut, once it is placed.
+    fn hole_edit(&self) -> Option<HoleEdit> {
+        let placed = self.placed?;
+        Some(HoleEdit {
+            part: placed.part,
+            place: Plane {
+                point: placed.point,
+                normal: placed.normal,
+            },
+            shape: if self.hole_round {
+                HoleShape::Round {
+                    diameter: self.hole_diameter,
+                }
+            } else {
+                HoleShape::Square {
+                    side: self.hole_side,
+                }
+            },
+            depth: (!self.hole_through).then_some(self.hole_depth),
+            turn: self.turn,
+        })
+    }
+
+    /// The panel for holes.
+    fn show_hole(&mut self, ui: &mut egui::Ui, model: &OpenModel, unit: Unit) -> Option<EditAsk> {
+        let mut asked = None;
+        let length = |ui: &mut egui::Ui, label: &str, hint: &str, value: &mut f64| {
+            length_field(ui, unit, label, hint, value, 1000.0);
+        };
+        egui::Grid::new("edit hole").num_columns(2).show(ui, |ui| {
+            ui.label(text::EDIT_SHAPE);
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut self.hole_round, true, text::EDIT_ROUND);
+                ui.radio_value(&mut self.hole_round, false, text::EDIT_SQUARE);
+            });
+            ui.end_row();
+            if self.hole_round {
+                length(
+                    ui,
+                    text::EDIT_DIAMETER,
+                    text::EDIT_HOLE_DIAMETER_HINT,
+                    &mut self.hole_diameter,
+                );
+            } else {
+                length(
+                    ui,
+                    text::EDIT_SIDE,
+                    text::EDIT_SIDE_HINT,
+                    &mut self.hole_side,
+                );
+            }
+            ui.label(text::EDIT_HOW_DEEP);
+            ui.vertical(|ui| {
+                ui.radio_value(&mut self.hole_through, true, text::EDIT_THROUGH);
+                ui.radio_value(&mut self.hole_through, false, text::EDIT_TO_DEPTH);
+            });
+            ui.end_row();
+            if !self.hole_through {
+                length(
+                    ui,
+                    text::EDIT_DEPTH,
+                    text::EDIT_HOLE_DEPTH_HINT,
+                    &mut self.hole_depth,
+                );
+            }
+            if !self.hole_round {
+                turn_row(ui, &mut self.turn, text::EDIT_TURN_HINT);
+            }
+        });
+        ui.add_space(8.0);
+        let problem = self
+            .hole_preview(model)
+            .and_then(|(_, result)| result.err());
+        if let Some(problem) = problem {
+            ui.label(RichText::new(problem).color(ui.visuals().error_fg_color));
+        } else if self.placed.is_none() {
+            ui.label(RichText::new(text::EDIT_HOLE_CLICK).weak());
+        } else {
+            ui.label(RichText::new(text::EDIT_HOLE_DRAG).weak());
+        }
+        let can_add = self
+            .hole_preview(model)
+            .is_some_and(|(_, result)| result.is_ok());
+        if ui
+            .add_enabled(can_add, look::main_button(ui, text::EDIT_ADD_HOLE))
+            .clicked()
+            && let Some(edit) = self.hole_edit()
+        {
+            asked = Some(EditAsk::Change(Command::Hole(edit)));
+            self.placed = None;
+        }
+        asked
+    }
+
+    /// The outline of the hole, or why it can't be cut, made again when
+    /// anything changes.
+    fn hole_preview(&mut self, model: &OpenModel) -> Option<HolePreview> {
+        let edit = self.hole_edit()?;
+        let is_current = self
+            .hole_preview
+            .as_ref()
+            .is_some_and(|(made_for, _)| *made_for == edit);
+        if !is_current {
+            let outline = add_hole(model.model(), &edit)
+                .map(|_| edit.outline())
+                .map_err(|error| error.to_string());
+            self.hole_preview = Some((edit, outline));
+        }
+        self.hole_preview.clone()
     }
 
     /// The panel for shapes.
@@ -539,6 +671,27 @@ impl EditTool {
     pub fn draw(&mut self, ui: &egui::Ui, rect: egui::Rect, model: &OpenModel, to_screen: Mat4) {
         let middle = DVec3::from(model.bounds.center().map(f64::from));
         let color = look::accent(ui);
+        if self.adds == Adds::Hole {
+            let Some((edit, Ok(outline))) = self.hole_preview(model) else {
+                return;
+            };
+            let lift = DVec3::from(edit.place.normal).normalize_or_zero() * 0.05;
+            let corners: Vec<_> = outline
+                .iter()
+                .filter_map(|&point| {
+                    on_screen(
+                        to_screen,
+                        rect,
+                        (DVec3::from(point) + lift - middle).as_vec3(),
+                    )
+                })
+                .collect();
+            if corners.len() == outline.len() && corners.len() >= 3 {
+                let painter = ui.painter_at(rect);
+                painter.add(egui::Shape::closed_line(corners, Stroke::new(1.5, color)));
+            }
+            return;
+        }
         if self.adds == Adds::Shape {
             let Some((_, Ok(lines))) = self.shape_preview(model) else {
                 return;

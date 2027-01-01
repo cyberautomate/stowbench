@@ -137,6 +137,9 @@ pub(crate) enum ConnectError {
     BreaksThrough,
     /// Two holes overlap.
     Overlap,
+    /// A hole all the way through would not come out on a flat face that
+    /// faces the other way.
+    NoFarFace,
 }
 
 /// Faces smaller than this, in square millimetres, are too small for a peg.
@@ -683,29 +686,32 @@ pub(crate) fn cut_shapes(
     cut_pockets(part, plane, shapes, depth, true)
 }
 
-/// Cuts a pocket into a flat face of a part, `depth` deep: the area inside
-/// the outlines by the even-odd rule, so outlines inside others make
-/// islands, as in the letter "o". Outlines are loops of points on `plane`,
-/// placed in the model. With `separate`, each outline is a hole of its own
-/// and may not touch another.
-pub(crate) fn cut_pockets(
-    part: &Part,
-    plane: Plane,
-    shapes: &[Vec<Point>],
-    depth: f64,
+/// A flat face filled again with holes left out.
+struct Opened {
+    /// Which of the part's triangles were on the face.
+    on_face: Vec<bool>,
+    face_triangles: Vec<[u32; 3]>,
+    /// The corners of each hole, as positions in the new points.
+    hole_rings: Vec<Vec<u32>>,
+}
+
+/// Finds the flat face of a part on the plane through `origin` that faces
+/// `along`, all in the part's own space, and fills it again with `holes`
+/// left out: loops of points in the part's space, at least `wall` from the
+/// face's edges. The holes' corners are added to `new_points`, which starts
+/// as the part's points.
+#[allow(clippy::too_many_arguments)]
+fn open_face(
+    points: &[Point],
+    triangles: &[[u32; 3]],
+    new_points: &mut Vec<Point>,
+    origin: Point,
+    along: Point,
+    near: f64,
+    holes: &[Vec<Point>],
+    wall: f64,
     separate: bool,
-) -> Result<Part, ConnectError> {
-    let to_model = part.placement;
-    let to_part = inverse(&to_model);
-    let mesh = &part.mesh;
-    let points: Vec<Point> = mesh.points().iter().map(|p| p.map(f64::from)).collect();
-    let triangles = mesh.triangles();
-    // The plane in the part's own space.
-    let origin = apply(&to_part, plane.point);
-    let along = unit(transpose_apply(&to_model, plane.normal));
-    let scale_of = linear_scale(&to_model);
-    let size = part_size(&points);
-    let near = 1e-5 * size + 1e-6;
+) -> Result<Opened, ConnectError> {
     let on_face: Vec<bool> = triangles
         .iter()
         .map(|triangle| {
@@ -774,12 +780,7 @@ pub(crate) fn cut_pockets(
             sides.push([outline[k], outline[(k + 1) % outline.len()]]);
         }
     }
-    // The holes, laid flat. Each is made in the model and moved into the
-    // part, so a part that is stretched still gets a hole of the right size.
-    let wall = THINNEST_WALL / scale_of;
-    let mut holes: Vec<Vec<Point>> = Vec::new();
-    for shape in shapes {
-        let hole: Vec<Point> = shape.iter().map(|&p| apply(&to_part, p)).collect();
+    for hole in holes {
         let flat: Vec<Flat> = hole.iter().map(|&p| frame.flat(p)).collect();
         let is_inside = flat.iter().all(|&spot| inside(&outlines, spot));
         let is_clear = flat.iter().enumerate().all(|(k, &p)| {
@@ -791,7 +792,6 @@ pub(crate) fn cut_pockets(
         if !is_inside || !is_clear {
             return Err(ConnectError::NearEdge);
         }
-        holes.push(hole);
     }
     if !separate {
         let flat: Vec<Vec<Flat>> = holes
@@ -823,7 +823,6 @@ pub(crate) fn cut_pockets(
         }
     }
     // Fill the face again, with the holes left out.
-    let mut new_points = points.clone();
     let mut face = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
     let mut point_of: FxHashMap<usize, u32> = FxHashMap::default();
     let mut add_loop = |ring: &[u32], face: &mut ConstrainedDelaunayTriangulation<Point2<f64>>| {
@@ -849,13 +848,13 @@ pub(crate) fn cut_pockets(
         add_loop(ring, &mut face)?;
     }
     let mut hole_rings: Vec<Vec<u32>> = Vec::new();
-    for hole in &holes {
+    for hole in holes {
         let first = new_points.len() as u32;
         new_points.extend(hole.iter().copied());
         let ring: Vec<u32> = (first..new_points.len() as u32).collect();
         hole_rings.push(ring);
     }
-    let all_points = new_points.clone();
+    let all_points: Vec<Point> = new_points.clone();
     let mut add_hole = |ring: &[u32], face: &mut ConstrainedDelaunayTriangulation<Point2<f64>>| {
         let mut handles = Vec::with_capacity(ring.len());
         for &corner in ring {
@@ -879,7 +878,7 @@ pub(crate) fn cut_pockets(
         add_hole(ring, &mut face)?;
     }
     let mut every_outline = outlines.clone();
-    for hole in &holes {
+    for hole in holes {
         every_outline.push(hole.iter().map(|&p| frame.flat(p)).collect());
     }
     let mut face_triangles: Vec<[u32; 3]> = Vec::new();
@@ -906,6 +905,60 @@ pub(crate) fn cut_pockets(
             [corners[0], corners[2], corners[1]]
         });
     }
+    Ok(Opened {
+        on_face,
+        face_triangles,
+        hole_rings,
+    })
+}
+
+/// Cuts a pocket into a flat face of a part, `depth` deep: the area inside
+/// the outlines by the even-odd rule, so outlines inside others make
+/// islands, as in the letter "o". Outlines are loops of points on `plane`,
+/// placed in the model. With `separate`, each outline is a hole of its own
+/// and may not touch another.
+pub(crate) fn cut_pockets(
+    part: &Part,
+    plane: Plane,
+    shapes: &[Vec<Point>],
+    depth: f64,
+    separate: bool,
+) -> Result<Part, ConnectError> {
+    let to_model = part.placement;
+    let to_part = inverse(&to_model);
+    let mesh = &part.mesh;
+    let points: Vec<Point> = mesh.points().iter().map(|p| p.map(f64::from)).collect();
+    let triangles = mesh.triangles();
+    // The plane in the part's own space.
+    let origin = apply(&to_part, plane.point);
+    let along = unit(transpose_apply(&to_model, plane.normal));
+    let scale_of = linear_scale(&to_model);
+    let size = part_size(&points);
+    let near = 1e-5 * size + 1e-6;
+    // The holes, laid flat. Each is made in the model and moved into the
+    // part, so a part that is stretched still gets a hole of the right size.
+    let wall = THINNEST_WALL / scale_of;
+    let holes: Vec<Vec<Point>> = shapes
+        .iter()
+        .map(|shape| shape.iter().map(|&p| apply(&to_part, p)).collect())
+        .collect();
+    let mut new_points = points.clone();
+    let Opened {
+        on_face,
+        face_triangles,
+        hole_rings,
+    } = open_face(
+        &points,
+        triangles,
+        &mut new_points,
+        origin,
+        along,
+        near,
+        &holes,
+        wall,
+        separate,
+    )?;
+    let frame = Frame::new(origin, along);
     // The walls and floor of each hole.
     // Straight into the face in the model, `depth` deep there, also when the
     // part is stretched more one way than another.
@@ -1018,6 +1071,175 @@ pub(crate) fn cut_pockets(
     })
 }
 
+/// Cuts holes all the way through a part: in at a flat face and out at the
+/// flat face straight opposite it, which must face the other way. Shapes
+/// are loops of points on `plane`, placed in the model.
+pub(crate) fn cut_through(
+    part: &Part,
+    plane: Plane,
+    shapes: &[Vec<Point>],
+) -> Result<Part, ConnectError> {
+    let to_model = part.placement;
+    let to_part = inverse(&to_model);
+    let mesh = &part.mesh;
+    let points: Vec<Point> = mesh.points().iter().map(|p| p.map(f64::from)).collect();
+    let triangles = mesh.triangles();
+    let origin = apply(&to_part, plane.point);
+    let along = unit(transpose_apply(&to_model, plane.normal));
+    let wall = THINNEST_WALL / linear_scale(&to_model);
+    let size = part_size(&points);
+    let near = 1e-5 * size + 1e-6;
+    let holes: Vec<Vec<Point>> = shapes
+        .iter()
+        .map(|shape| shape.iter().map(|&p| apply(&to_part, p)).collect())
+        .collect();
+    // Straight into the part, in the model, moved into the part.
+    let inward = sub(
+        apply(&to_part, sub(plane.point, unit(plane.normal))),
+        origin,
+    );
+    let corners_of = |t: &[u32; 3]| t.map(|c| points[c as usize]);
+    // How far in the far face is: the nearest surface behind the middle of
+    // the first hole that faces the other way.
+    let Some(first) = holes.first() else {
+        return Err(ConnectError::NearEdge);
+    };
+    let middle = scale(
+        first.iter().fold([0.0; 3], |sum, &p| add(sum, p)),
+        1.0 / first.len() as f64,
+    );
+    let hit = triangles
+        .iter()
+        .filter_map(|t| {
+            let corners = corners_of(t);
+            ray_distance(middle, inward, corners)
+                .filter(|&far| far > near / dot(inward, inward).sqrt().max(1e-12))
+                .map(|far| (far, corners))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((far, [a, b, c])) = hit else {
+        return Err(ConnectError::NoFarFace);
+    };
+    let facing = unit(cross(sub(b, a), sub(c, a)));
+    if dot(facing, along) > -0.999 {
+        return Err(ConnectError::NoFarFace);
+    }
+    let through = scale(inward, far);
+    let far_origin = add(origin, through);
+    let far_holes: Vec<Vec<Point>> = holes
+        .iter()
+        .map(|hole| hole.iter().map(|&p| add(p, through)).collect())
+        .collect();
+    let mut new_points = points.clone();
+    let top = open_face(
+        &points,
+        triangles,
+        &mut new_points,
+        origin,
+        along,
+        near,
+        &holes,
+        wall,
+        true,
+    )?;
+    let bottom = open_face(
+        &points,
+        triangles,
+        &mut new_points,
+        far_origin,
+        scale(along, -1.0),
+        near,
+        &far_holes,
+        wall,
+        true,
+    )
+    .map_err(|error| match error {
+        ConnectError::NoFace => ConnectError::NoFarFace,
+        other => other,
+    })?;
+    // Walls from each hole's corners on the near face to the same corners
+    // on the far face, facing into the hole.
+    let frame = Frame::new(origin, along);
+    let mut walls: Vec<[u32; 3]> = Vec::new();
+    for (top_ring, bottom_ring) in top.hole_rings.iter().zip(&bottom.hole_rings) {
+        let flat: Vec<Flat> = top_ring
+            .iter()
+            .map(|&c| frame.flat(new_points[c as usize]))
+            .collect();
+        let anticlockwise = crate::text::area(&flat) > 0.0;
+        let n = top_ring.len();
+        for k in 0..n {
+            let next = (k + 1) % n;
+            let (t, tn, b, bn) = (
+                top_ring[k],
+                top_ring[next],
+                bottom_ring[k],
+                bottom_ring[next],
+            );
+            if anticlockwise {
+                walls.push([t, tn, bn]);
+                walls.push([t, bn, b]);
+            } else {
+                walls.push([t, bn, tn]);
+                walls.push([t, b, bn]);
+            }
+        }
+    }
+    // The walls may not cross the rest of the part.
+    let all_corners = |t: &[u32; 3]| t.map(|c| new_points[c as usize]);
+    let (low, high) = bounds3(walls.iter().map(all_corners));
+    let rest_near: Vec<[Point; 3]> = triangles
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !top.on_face[*at] && !bottom.on_face[*at])
+        .map(|(_, t)| corners_of(t))
+        .filter(|corners| {
+            (0..3).all(|axis| {
+                corners.iter().any(|p| p[axis] >= low[axis] - near)
+                    && corners.iter().any(|p| p[axis] <= high[axis] + near)
+            })
+        })
+        .collect();
+    for wall in &walls {
+        let corners = all_corners(wall);
+        if rest_near
+            .iter()
+            .any(|other| crate::split::triangles_cross(corners, *other).is_some())
+        {
+            return Err(ConnectError::BreaksThrough);
+        }
+    }
+    let mut kept: Vec<[u32; 3]> = Vec::with_capacity(triangles.len() + walls.len());
+    let mut paint = part.paint.as_ref().map(|_| Paint::default());
+    for (at, triangle) in triangles.iter().enumerate() {
+        if top.on_face[at] || bottom.on_face[at] {
+            continue;
+        }
+        kept.push(*triangle);
+        if let (Some(paint), Some(old)) = (&mut paint, &part.paint) {
+            paint.push_spot(old.spot(at));
+        }
+    }
+    for triangle in top
+        .face_triangles
+        .into_iter()
+        .chain(bottom.face_triangles)
+        .chain(walls)
+    {
+        kept.push(triangle);
+        if let Some(paint) = &mut paint {
+            paint.push_spot(Spot::Whole(None));
+        }
+    }
+    let points: Vec<[f32; 3]> = new_points.iter().map(|p| p.map(|v| v as f32)).collect();
+    let mesh = Mesh::new(points, kept).without_loose_points();
+    Ok(Part {
+        mesh: Arc::new(mesh),
+        paint: paint.filter(|paint| !paint.is_bare()).map(Arc::new),
+        ..part.clone()
+    })
+}
+
 /// True if every spot, on `plane` in the model, is on a face of the part
 /// that lies in that plane and faces the same way.
 pub(crate) fn spots_on_face(part: &Part, plane: Plane, spots: &[Point]) -> bool {
@@ -1069,6 +1291,27 @@ fn is_inside_solid(spot: Point, surface: &[[Point; 3]]) -> bool {
         .filter(|triangle| ray_hits(spot, direction, **triangle))
         .count();
     crossings % 2 == 1
+}
+
+/// How far along a ray it meets a triangle, in lengths of `direction`.
+fn ray_distance(start: Point, direction: Point, [a, b, c]: [Point; 3]) -> Option<f64> {
+    let (e1, e2) = (sub(b, a), sub(c, a));
+    let p = cross(direction, e2);
+    let det = dot(e1, p);
+    if det.abs() < 1e-14 {
+        return None;
+    }
+    let t0 = sub(start, a);
+    let u = dot(t0, p) / det;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(t0, e1);
+    let v = dot(direction, q) / det;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    Some(dot(e2, q) / det)
 }
 
 /// Möller and Trumbore's test of a ray against a triangle.

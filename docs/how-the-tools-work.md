@@ -476,3 +476,16 @@ The layouts come from the slicers' published source: `PartPlate.cpp` in Bambu St
 2. **On a face.** The plane of the clicked face is found the same way as for text, and the shape stands on it, pointing straight out. It starts 0.2 mm inside the face so the slicer joins it. Where the shape meets the face (its base, or the small circle where a ball goes into it) must lie wholly on the clicked face, checked the same way as raised text. It becomes a new part in the model's group, with the filament chosen or the part's.
 3. **Alone.** The shape stands on the plate at the height of the model's lowest point, 5 mm to the right of the model (the gap Arrange leaves), level with its middle from front to back. It becomes a new part in a new group named after the shape.
 4. **Before it is added,** the app draws the shape as lines: loops at its base and top, and lines up its sides.
+
+## Cut holes
+
+*Tickets: [spec](https://github.com/cyberautomate/stowbench/issues/67), [holes](https://github.com/cyberautomate/stowbench/issues/70)*
+
+**What you do:** choose **Edit**, then **Hole**. Choose round or square and the size, all the way through or a depth, click a flat face, drag the outline where you want it, and press **Cut hole**. It is one step that **Undo** takes back.
+
+**What happens:**
+
+1. **The outline.** A round hole is a circle of enough sides to stay within 0.01 mm of it, as for shapes; a square is four corners. It is laid on the face with the same across and up as text, turned by **Turn**.
+2. **To a depth,** the hole is cut the same way as connector holes and engraved text: the face is filled again with the hole left out, and the hole gets walls and a floor. The same checks apply: a wall of plastic round it, and nothing of the part in the way.
+3. **All the way through,** a line from the middle of the hole goes straight into the part until it meets the surface. That surface must be flat and face the other way, or the hole is refused. Both faces are filled again with the hole left out, and walls join the two outlines, with no floor. The walls may not cross the rest of the part.
+4. The code that finds a flat face and fills it again with holes left out is shared by connectors, engraved text and holes. See [connector holes on flat faces](adr/0010-connector-holes-on-flat-faces.md).

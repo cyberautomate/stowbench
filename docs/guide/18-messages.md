@@ -167,13 +167,22 @@ From [Add text](14-add-text.md).
 From [Add text](14-add-text.md). Some fonts build a letter from pieces that cross each other. Inter, which comes with StowBench, doesn't.
 
 **It doesn't fit on the flat face that you clicked. Make it smaller, turn it, or move it further in.**
-From [Add text](14-add-text.md) or [Add shapes](15-add-shapes.md). Raised text, or the base of a shape, must stand wholly on one flat face.
+From [Add text](14-add-text.md), [Add shapes](15-add-shapes.md) or [Cut holes](16-cut-holes.md). Raised text, the base of a shape, or a hole must be on one flat face.
 
 **The engraving would be too near the edge of the face. Make the text smaller, or move it further in.**
 From [Add text](14-add-text.md). Engraving keeps a wall at least as thick as a connector's between the letters and the edge.
 
 **The engraving would come out of the part somewhere else, because the part is too thin there. Choose a smaller depth.**
 From [Add text](14-add-text.md).
+
+**The hole would be too near the edge of the face, or off it. Make it smaller, or move it further in.**
+From [Cut holes](16-cut-holes.md). A hole keeps a wall of plastic round it, as connector holes do.
+
+**The hole would come out of the part somewhere else, because the part is too thin there. Choose a smaller depth, or make it go all the way through.**
+From [Cut holes](16-cut-holes.md). Something inside the part, or a slope on the other side, is in the way at that depth.
+
+**A hole all the way through must come out on a flat face straight opposite the one you clicked, and there isn't one. Choose a depth instead.**
+From [Cut holes](16-cut-holes.md). The face where the hole comes out must be flat and face the opposite way, such as the bottom of a block under its top.
 
 **Something went wrong inside StowBench. The model has not been changed.**
 A fault in StowBench. Your model is as it was.

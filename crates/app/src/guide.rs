@@ -69,12 +69,16 @@ pub const PAGES: &[(&str, &str)] = &[
         include_str!("../../../docs/guide/15-add-shapes.md"),
     ),
     (
-        "16-worked-example.md",
-        include_str!("../../../docs/guide/16-worked-example.md"),
+        "16-cut-holes.md",
+        include_str!("../../../docs/guide/16-cut-holes.md"),
     ),
     (
-        "17-messages.md",
-        include_str!("../../../docs/guide/17-messages.md"),
+        "17-worked-example.md",
+        include_str!("../../../docs/guide/17-worked-example.md"),
+    ),
+    (
+        "18-messages.md",
+        include_str!("../../../docs/guide/18-messages.md"),
     ),
 ];
 
@@ -107,6 +111,10 @@ pub const PICTURES: &[(&str, &[u8])] = &[
     (
         "pictures/add-shape.png",
         include_bytes!("../../../docs/guide/pictures/add-shape.png"),
+    ),
+    (
+        "pictures/cut-hole.png",
+        include_bytes!("../../../docs/guide/pictures/cut-hole.png"),
     ),
     (
         "pictures/arrange-by-hand.png",
@@ -633,6 +641,9 @@ mod tests {
             EditError::OffFace,
             EditError::TextNearEdge,
             EditError::TextBreaksThrough,
+            EditError::HoleNearEdge,
+            EditError::HoleBreaksThrough,
+            EditError::NoFarFace,
         ];
         for error in &edit {
             match error {
@@ -655,7 +666,10 @@ mod tests {
                 | EditError::Text(_)
                 | EditError::OffFace
                 | EditError::TextNearEdge
-                | EditError::TextBreaksThrough => {}
+                | EditError::TextBreaksThrough
+                | EditError::HoleNearEdge
+                | EditError::HoleBreaksThrough
+                | EditError::NoFarFace => {}
             }
         }
         let io = |kind| io::Error::from(kind);
@@ -784,7 +798,7 @@ mod tests {
             text::edit_not_a_font("…"),
             text::edit_font_unreadable("…", &io::Error::other("…")),
         ]);
-        let explained = normal(page("17-messages.md"));
+        let explained = normal(page("18-messages.md"));
         for message in messages {
             assert!(
                 explained.contains(&normal(&message)),
