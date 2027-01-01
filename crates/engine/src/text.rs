@@ -424,11 +424,7 @@ pub(crate) type Solid = (Vec<[f64; 3]>, Vec<[u32; 3]>);
 
 /// A closed solid: the outlines filled, from `bottom` up to `top`. Points
 /// are in the outlines' plane, with height as the third number.
-pub(crate) fn outline_solid(
-    outlines: &[Vec<Flat>],
-    bottom: f64,
-    top: f64,
-) -> Option<Solid> {
+pub(crate) fn outline_solid(outlines: &[Vec<Flat>], bottom: f64, top: f64) -> Option<Solid> {
     let outlines = filled_on_left(outlines);
     let caps = fill(&outlines)?;
     let count = outlines.iter().map(Vec::len).sum::<usize>() as u32;
