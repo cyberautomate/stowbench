@@ -55,6 +55,7 @@ pub(crate) fn from_text(text: &str) -> Option<(Plates, Layout)> {
             size: [width, depth],
             count,
             stride: width * (1.0 + BETWEEN_PLATES),
+            by_hand: Vec::new(),
         },
         layout,
     ))
@@ -125,7 +126,7 @@ pub(crate) fn group_middles(model: &Model) -> Vec<Option<[f64; 2]>> {
 
 /// The plate that each group is on, in a model laid out by StowBench.
 pub fn group_plates(model: &Model) -> Vec<Option<usize>> {
-    let Some(plates) = model.plates else {
+    let Some(plates) = &model.plates else {
         return vec![None; model.groups.len()];
     };
     group_middles(model)
@@ -165,7 +166,7 @@ pub(crate) fn shifted(model: &mut Model, shifts: &[[f64; 2]]) {
 /// One model for each plate, with only its parts, moved onto the first plate.
 /// Parts that are on no plate are in none of them.
 pub fn plate_models(model: &Model) -> Vec<Model> {
-    let Some(plates) = model.plates else {
+    let Some(plates) = &model.plates else {
         return vec![model.clone()];
     };
     let of_groups = group_plates(model);
@@ -193,7 +194,11 @@ pub fn plate_models(model: &Model) -> Vec<Model> {
             Model {
                 parts,
                 groups,
-                plates: Some(Plates { count: 1, ..plates }),
+                plates: Some(Plates {
+                    count: 1,
+                    by_hand: Vec::new(),
+                    ..plates.clone()
+                }),
                 ..model.clone()
             }
         })

@@ -108,7 +108,7 @@ pub fn losses(model: &Model, format: Format) -> Vec<Loss> {
     if model.slicer.is_some() {
         losses.push(Loss::SlicerData);
     }
-    if let Some(plates) = model.plates.filter(|plates| plates.count > 1) {
+    if let Some(plates) = model.plates.as_ref().filter(|plates| plates.count > 1) {
         match format {
             Format::ThreeMf(Some(Slicer::Bambu)) => {}
             Format::ThreeMf(Some(Slicer::Prusa)) if plates.count <= MOST_PRUSA_BEDS => {}
@@ -305,7 +305,7 @@ fn save(
     );
     let mut file = BufWriter::with_capacity(1 << 20, file);
     // Plates go into a 3MF in the layout its slicer expects.
-    let plates = model.plates.map(|plates| PlatesInFile {
+    let plates = model.plates.clone().map(|plates| PlatesInFile {
         plates,
         of_groups: plates::group_plates(model),
         layout: match format {

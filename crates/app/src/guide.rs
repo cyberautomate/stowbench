@@ -93,6 +93,10 @@ pub const PICTURES: &[(&str, &[u8])] = &[
         include_bytes!("../../../docs/guide/pictures/arrange.png"),
     ),
     (
+        "pictures/arrange-by-hand.png",
+        include_bytes!("../../../docs/guide/pictures/arrange-by-hand.png"),
+    ),
+    (
         "pictures/open-and-view.png",
         include_bytes!("../../../docs/guide/pictures/open-and-view.png"),
     ),

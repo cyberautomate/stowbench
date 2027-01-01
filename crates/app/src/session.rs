@@ -772,7 +772,12 @@ impl Session {
         }
         let mut model = Arc::clone(open.model());
         // Only some of the parts: the file then holds less than the model.
-        let by_plate = by_plate && open.model().plates.is_some_and(|plates| plates.count > 1);
+        let by_plate = by_plate
+            && open
+                .model()
+                .plates
+                .as_ref()
+                .is_some_and(|plates| plates.count > 1);
         let is_part = keep.is_some() || by_plate;
         if let Some(keep) = keep {
             let mut some = Model::clone(&model);
@@ -787,7 +792,7 @@ impl Session {
         self.problem = None;
         self.saved = None;
         let file_name = if by_plate {
-            let count = model.plates.map_or(1, |plates| plates.count);
+            let count = model.plates.as_ref().map_or(1, |plates| plates.count);
             let [first, last] = [1, count].map(|plate| file_name(&plate_path(&path, plate)));
             text::plate_files(&first, &last)
         } else {

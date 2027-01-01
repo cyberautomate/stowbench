@@ -57,6 +57,8 @@ struct Colors {
     chosen_text: Color32,
     good: Color32,
     warn: Color32,
+    /// Something that is wrong, such as parts that overlap.
+    bad: Color32,
 }
 
 const DARK: Colors = Colors {
@@ -78,6 +80,7 @@ const DARK: Colors = Colors {
     chosen_text: Color32::from_rgb(244, 196, 120),
     good: Color32::from_rgb(76, 195, 138),
     warn: Color32::from_rgb(240, 150, 70),
+    bad: Color32::from_rgb(240, 96, 88),
 };
 
 const LIGHT: Colors = Colors {
@@ -99,6 +102,7 @@ const LIGHT: Colors = Colors {
     chosen_text: Color32::from_rgb(130, 78, 6),
     good: Color32::from_rgb(22, 140, 74),
     warn: Color32::from_rgb(190, 96, 0),
+    bad: Color32::from_rgb(196, 40, 36),
 };
 
 /// Sets the font, and the look for both themes.
@@ -169,6 +173,7 @@ fn set(style: &mut egui::Style, colors: &Colors) {
     visuals.faint_bg_color = colors.card;
     visuals.hyperlink_color = colors.chosen_text;
     visuals.warn_fg_color = colors.warn;
+    visuals.error_fg_color = colors.bad;
     visuals.selection.bg_fill = colors.raised;
     visuals.selection.stroke = Stroke::new(1.0, colors.chosen_text);
     visuals.indent_has_left_vline = false;

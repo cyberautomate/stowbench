@@ -6,8 +6,8 @@ mod common;
 
 use common::box_triangles;
 use stowbench_engine::{
-    Arrange, Command, FilamentNumber, History, Model, Part, Placement, arrange_model,
-    too_big_to_arrange,
+    Arrange, Command, FilamentNumber, History, Model, Part, Placement, arrange_model, footprint,
+    misplaced_groups, move_group, too_big_to_arrange,
 };
 
 type Point = [f64; 3];
@@ -42,6 +42,7 @@ fn options(space: Point, gap: f64) -> Arrange {
         gap,
         by_color: false,
         lay_flat: false,
+        keep_by_hand: false,
     }
 }
 
@@ -121,7 +122,7 @@ fn apart(a: &[[f64; 2]], b: &[[f64; 2]]) -> f64 {
 /// and from every other group on that plate, and returns the plate of each
 /// part.
 fn check(model: &Model, gap: f64) -> Vec<usize> {
-    let plates = model.plates.expect("the model has plates");
+    let plates = model.plates.clone().expect("the model has plates");
     let mut lowest = vec![f64::MAX; model.groups.len()];
     for part in &model.parts {
         let low = points(part).iter().map(|p| p[2]).fold(f64::MAX, f64::min);
@@ -332,4 +333,135 @@ fn arranging_is_one_step_that_undo_takes_back() {
     check(history.model(), 5.0);
     history.undo();
     assert_eq!(**history.model(), old);
+}
+
+/// The middle of a group, seen from above.
+fn middle(model: &Model, group: usize) -> [f64; 2] {
+    let outline = footprint(model, group);
+    let (low, high) = outline
+        .iter()
+        .fold(([f64::MAX; 2], [f64::MIN; 2]), |(l, h), p| {
+            (
+                [l[0].min(p[0]), l[1].min(p[1])],
+                [h[0].max(p[0]), h[1].max(p[1])],
+            )
+        });
+    [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0]
+}
+
+fn four_boxes() -> Model {
+    let list: Vec<_> = (0..4)
+        .map(|k| ([k as f32 * 50.0, 0.0, 0.0], [30.0, 20.0, 10.0], k, 1))
+        .collect();
+    arrange(&boxes(&list), &options([180.0, 180.0, 180.0], 5.0)).0
+}
+
+#[test]
+fn a_group_moved_by_hand_goes_where_it_is_dropped_and_is_remembered() {
+    let model = four_boxes();
+    assert!(misplaced_groups(&model).is_empty());
+    let before = middle(&model, 2);
+    let moved = move_group(&model, 2, [12.5, 40.0], 0.0);
+    let after = middle(&moved, 2);
+    assert!((after[0] - before[0] - 12.5).abs() < 1e-3);
+    assert!((after[1] - before[1] - 40.0).abs() < 1e-3);
+    // Other groups stay, and the height doesn't change.
+    assert_eq!(moved.parts[0].placement, model.parts[0].placement);
+    let low = |part: &Part| points(part).iter().map(|p| p[2]).fold(f64::MAX, f64::min);
+    assert!(low(&moved.parts[2]).abs() < 1e-3);
+    assert_eq!(moved.plates.as_ref().unwrap().by_hand, vec![2]);
+}
+
+#[test]
+fn turning_by_hand_keeps_the_middle_and_swaps_the_sides() {
+    let model = four_boxes();
+    let turned = move_group(&model, 1, [0.0, 0.0], 90.0);
+    let (a, b) = (middle(&model, 1), middle(&turned, 1));
+    assert!((a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3);
+    let size = |model: &Model| {
+        let outline = footprint(model, 1);
+        let across = outline.iter().map(|p| p[0]).fold(f64::MIN, f64::max)
+            - outline.iter().map(|p| p[0]).fold(f64::MAX, f64::min);
+        let back = outline.iter().map(|p| p[1]).fold(f64::MIN, f64::max)
+            - outline.iter().map(|p| p[1]).fold(f64::MAX, f64::min);
+        [across, back]
+    };
+    let (before, after) = (size(&model), size(&turned));
+    assert!((before[0] - after[1]).abs() < 1e-3 && (before[1] - after[0]).abs() < 1e-3);
+}
+
+#[test]
+fn overlapping_and_hanging_off_are_found() {
+    let model = four_boxes();
+    // Onto group 0.
+    let [x0, y0] = middle(&model, 0);
+    let [x3, y3] = middle(&model, 3);
+    let onto = move_group(&model, 3, [x0 - x3 + 5.0, y0 - y3], 0.0);
+    assert_eq!(misplaced_groups(&onto), vec![0, 3]);
+    // Half off the front of the plate.
+    let off = move_group(&model, 3, [0.0, -y3], 0.0);
+    assert_eq!(misplaced_groups(&off), vec![3]);
+}
+
+#[test]
+fn dropping_past_the_last_plate_starts_a_new_one() {
+    let model = four_boxes();
+    let plates = model.plates.clone().unwrap();
+    assert_eq!(plates.count, 1);
+    let [x, y] = middle(&model, 0);
+    let to = [plates.stride + 90.0, 90.0];
+    let moved = move_group(&model, 0, [to[0] - x, to[1] - y], 0.0);
+    assert_eq!(moved.plates.as_ref().unwrap().count, 2);
+    assert!(misplaced_groups(&moved).is_empty());
+    check(&moved, 5.0);
+}
+
+#[test]
+fn arranging_again_can_keep_parts_moved_by_hand() {
+    let model = four_boxes();
+    let [x, y] = middle(&model, 1);
+    // Into the middle of the plate, where Arrange put nothing.
+    let moved = move_group(&model, 1, [90.0 - x, 120.0 - y], 30.0);
+    let mut keep = options([180.0, 180.0, 180.0], 5.0);
+    keep.keep_by_hand = true;
+    let (again, _) = arrange(&moved, &keep);
+    assert_eq!(again.parts[1].placement, moved.parts[1].placement);
+    assert!(misplaced_groups(&again).is_empty());
+    check(&again, 5.0);
+    assert_eq!(again.plates.as_ref().unwrap().by_hand, vec![1]);
+    // Without it, the group is arranged like the others.
+    let (fresh, _) = arrange(&moved, &options([180.0, 180.0, 180.0], 5.0));
+    assert_ne!(fresh.parts[1].placement, moved.parts[1].placement);
+    assert!(fresh.plates.as_ref().unwrap().by_hand.is_empty());
+}
+
+#[test]
+fn a_move_is_one_step_that_undo_takes_back() {
+    let model = four_boxes();
+    let mut history = History::new(model.clone());
+    history
+        .apply(Command::Move {
+            group: 0,
+            shift: [3.0, 4.0],
+            turn: 15.0,
+        })
+        .unwrap();
+    assert_ne!(**history.model(), model);
+    assert!(history.undo());
+    assert_eq!(**history.model(), model);
+}
+
+#[test]
+fn parts_of_one_group_on_different_plates_become_groups_of_their_own() {
+    let old = boxes(&[
+        ([0.0, 0.0, 0.0], [20.0, 20.0, 10.0], 0, 1),
+        ([30.0, 0.0, 0.0], [20.0, 20.0, 10.0], 0, 2),
+    ]);
+    let mut by_color = options([180.0, 180.0, 180.0], 5.0);
+    by_color.by_color = true;
+    let (new, report) = arrange(&old, &by_color);
+    assert_eq!(report.plates, 2);
+    assert_ne!(new.parts[0].group, new.parts[1].group);
+    assert_eq!(new.groups.len(), 2);
+    assert!(misplaced_groups(&new).is_empty());
 }

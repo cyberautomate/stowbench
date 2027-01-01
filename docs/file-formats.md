@@ -119,7 +119,7 @@ Plates made with StowBench's [Arrange](how-the-tools-work.md#arrange-on-print-pl
 
 - **For Bambu Studio and OrcaSlicer**, each group is moved to its plate in their grid of plates, and `Metadata/model_settings.config` lists the plates. Each `<plate>` has its number (`plater_id`), a name, whether it is locked, and a `<model_instance>` for each object on it, with the object's number (`object_id`), which copy it is (`instance_id`) and a number of its own (`identify_id`). The slicers count the plates from the list and place each part on the plate under it.
 - **For PrusaSlicer**, nothing moves: PrusaSlicer 2.9 reads beds side by side, a fifth of a bed apart, as StowBench lays them out. It shows up to nine.
-- **For any program**, the file also has `Metadata/StowBench_plates.config`, a line of JSON such as `{"size":[256.0,256.0],"count":3,"layout":"bambu"}`: the size of a plate in millimetres, the number of plates, and whether they are in a row (`row`) or in Bambu Studio's grid (`bambu`). StowBench reads it to open the file with the same plates. Other programs ignore it.
+- **For any program**, the file also has `Metadata/StowBench_plates.config`, a line of JSON such as `{"size":[256.0,256.0],"count":3,"layout":"bambu"}`: the size of a plate in millimetres, the number of plates, and whether they are in a row (`row`) or in Bambu Studio's grid (`bambu`). StowBench reads it to open the file with the same plates. Other programs ignore it. Which parts were moved by hand is not saved.
 
 Settings are left out because they describe the model as it was. After a cut or a resize, many no longer apply. The [decision record](adr/0006-saved-3mf-drops-slicer-settings.md) explains the choice.
 

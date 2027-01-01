@@ -25,6 +25,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows
+          # Changed when what is built changes, so a fresh cache is saved.
+          prefix-key: v1-rust
       # cargo-about takes over three minutes to build, so keep the program.
       - uses: actions/cache@v6
         with:
@@ -35,8 +37,9 @@ jobs:
       - name: Check for mistakes
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Run the tests
-        # The same settings as the app, so libraries are only built once.
-        run: cargo test --locked --release
+        # Without the release settings: linking each test program with
+        # link-time optimization took most of ten minutes.
+        run: cargo test --locked
       - name: Build the app
         run: cargo build --locked --release
       - name: Start the app and open a model

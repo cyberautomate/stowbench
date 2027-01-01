@@ -81,6 +81,13 @@ impl Camera {
         self.target = self.target.clamp_length_max(self.radius * 3.0);
     }
 
+    /// Keeps the same view of a model whose middle has moved by `shift`, so
+    /// that what didn't move stays still on the screen.
+    pub fn follow_middle(&mut self, shift: Vec3, radius: f32) {
+        self.radius = radius.max(1e-3);
+        self.target = (self.target - shift).clamp_length_max(self.radius * 3.0);
+    }
+
     /// Moves closer when `factor` is above one, and away when it is below.
     pub fn zoom(&mut self, factor: f32) {
         self.distance = (self.distance / factor).clamp(self.radius * 0.05, self.radius * 50.0);

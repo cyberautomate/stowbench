@@ -48,6 +48,9 @@ pub struct Arrange {
     pub by_color: bool,
     /// Each group is first turned onto its largest flat face.
     pub lay_flat: bool,
+    /// Groups that were moved by hand stay where they are, and the other
+    /// parts are arranged round them.
+    pub keep_by_hand: bool,
 }
 
 /// What arranging did.
@@ -81,6 +84,8 @@ struct Outline {
 }
 
 struct Plate {
+    /// True until something is on the plate, when any color may go on it.
+    open: bool,
     color: Option<FilamentNumber>,
     /// How high each column is filled.
     filled: Vec<usize>,
@@ -115,7 +120,37 @@ fn arrange(
     let columns = ((plate_width - gap) / square).floor().max(0.0) as usize;
     let rows = ((plate_depth - gap) / square).floor().max(0.0) as usize;
     let grow = ((gap / 2.0) / square).ceil() as usize;
-    let units = units(model, parts, options.by_color, options.lay_flat);
+    let stride = plate_width * (1.0 + BETWEEN_PLATES);
+    // Groups moved by hand stay, if asked, on plates of the same size.
+    let kept: Vec<usize> = match &model.plates {
+        Some(old) if options.keep_by_hand && old.size == [plate_width, plate_depth] => {
+            old.by_hand.clone()
+        }
+        _ => Vec::new(),
+    };
+    let parts: Vec<usize> = parts
+        .iter()
+        .copied()
+        .filter(|&index| {
+            model
+                .parts
+                .get(index)
+                .is_some_and(|part| !kept.contains(&part.group))
+        })
+        .collect();
+    let mut plates: Vec<Plate> = Vec::new();
+    let grid = Grid {
+        square,
+        gap,
+        grow,
+        columns,
+        rows,
+        stride,
+    };
+    for &group in &kept {
+        keep_in_place(model, group, &grid, options.by_color, &mut plates);
+    }
+    let units = units(model, &parts, options.by_color, options.lay_flat);
     let mut outlines: Vec<Vec<Outline>> = Vec::with_capacity(units.len());
     let mut height_ok = Vec::with_capacity(units.len());
     for (at, unit) in units.iter().enumerate() {
@@ -132,7 +167,9 @@ fn arrange(
     if options.by_color {
         order.sort_by_key(|&at| units[at].color);
     }
-    let mut plates: Vec<Plate> = Vec::new();
+    // Units of one group that go to different plates become groups of their
+    // own, because a slicer keeps a group on one plate.
+    let mut seen_groups = vec![false; model.groups.len()];
     for (step, &at) in order.iter().enumerate() {
         progress.part(0.7, 1.0).at(step, order.len())?;
         let unit = &units[at];
@@ -143,7 +180,7 @@ fn arrange(
         let color = if options.by_color { unit.color } else { None };
         let mut found = None;
         for (index, plate) in plates.iter().enumerate() {
-            if plate.color != color {
+            if !plate.open && plate.color != color {
                 continue;
             }
             if let Some(spot) = best_spot(plate, &outlines[at], rows) {
@@ -155,6 +192,7 @@ fn arrange(
             Some(found) => found,
             None => {
                 let plate = Plate {
+                    open: true,
                     color,
                     filled: vec![0; columns],
                     free: columns * rows,
@@ -169,6 +207,8 @@ fn arrange(
         };
         let outline = &outlines[at][turn];
         let plate = &mut plates[index];
+        plate.open = false;
+        plate.color = color;
         for (column, span) in outline.columns.iter().enumerate() {
             if let Some((_, top)) = span {
                 plate.filled[x + column] = plate.filled[x + column].max(y + top + 1);
@@ -176,21 +216,120 @@ fn arrange(
         }
         plate.free = plate.free.saturating_sub(outline.filled);
         // Where the corner of the outline goes in the model.
-        let stride = plate_width * (1.0 + BETWEEN_PLATES);
         let corner = [
             index as f64 * stride + gap / 2.0 + x as f64 * square,
             gap / 2.0 + y as f64 * square,
         ];
         place(&mut new, model, unit, outline, corner);
+        let group = model.parts[unit.parts[0]].group;
+        if std::mem::replace(&mut seen_groups[group], true) {
+            new.groups.push(new.groups[group].clone());
+            let new_group = new.groups.len() - 1;
+            for &index in &unit.parts {
+                new.parts[index].group = new_group;
+            }
+        }
     }
     report.too_big.sort_unstable();
     report.plates = plates.len();
     new.plates = (!plates.is_empty()).then_some(Plates {
         size: [plate_width, plate_depth],
         count: plates.len(),
-        stride: plate_width * (1.0 + BETWEEN_PLATES),
+        stride,
+        by_hand: kept,
     });
     Ok((new, report))
+}
+
+/// The squares that parts are placed on.
+struct Grid {
+    square: f64,
+    gap: f64,
+    grow: usize,
+    columns: usize,
+    rows: usize,
+    stride: f64,
+}
+
+/// Marks where a group that stays is as filled, on the plate it is on. Like
+/// everything on a plate, it fills its columns from the front up to its back.
+fn keep_in_place(
+    model: &Model,
+    group: usize,
+    grid: &Grid,
+    by_color: bool,
+    plates: &mut Vec<Plate>,
+) {
+    let parts: Vec<usize> = (0..model.parts.len())
+        .filter(|&index| model.parts[index].group == group)
+        .collect();
+    let Some(old) = &model.plates else {
+        return;
+    };
+    let Some(bounds) = parts
+        .iter()
+        .filter_map(|&index| model.parts[index].bounds())
+        .reduce(crate::model::Bounds::union)
+    else {
+        return;
+    };
+    let [x, y, _] = bounds.center();
+    let Some(plate) = old.plate_at(f64::from(x), f64::from(y)) else {
+        return;
+    };
+    while plates.len() <= plate {
+        plates.push(Plate {
+            open: true,
+            color: None,
+            filled: vec![0; grid.columns],
+            free: grid.columns * grid.rows,
+        });
+    }
+    let target = &mut plates[plate];
+    if target.open {
+        target.open = false;
+        target.color = if by_color {
+            model.parts[parts[0]].filament
+        } else {
+            None
+        };
+    }
+    let fine = grid.square / 2.0;
+    let left = plate as f64 * grid.stride + grid.gap / 2.0;
+    let front = grid.gap / 2.0;
+    let grow = grid.grow as i64;
+    for [x, y] in shadow(&placed_triangles(model, &parts), fine) {
+        let column = ((x - left) / grid.square).floor() as i64;
+        let row = ((y - front) / grid.square).floor() as i64;
+        let top = (row + grow + 1).clamp(0, grid.rows as i64) as usize;
+        for at in (column - grow).max(0)..=(column + grow).min(grid.columns as i64 - 1) {
+            let filled = &mut target.filled[at as usize];
+            *filled = (*filled).max(top);
+        }
+    }
+    let used: usize = target.filled.iter().sum();
+    target.free = (grid.columns * grid.rows).saturating_sub(used);
+}
+
+/// The triangles of some parts where they sit, seen from above.
+pub(crate) fn placed_triangles(model: &Model, parts: &[usize]) -> Vec<[[f64; 2]; 3]> {
+    let mut triangles = Vec::new();
+    for &index in parts {
+        let part = &model.parts[index];
+        let points: Vec<[f64; 2]> = part
+            .mesh
+            .points()
+            .iter()
+            .map(|&point| {
+                let [x, y, _] = part.placement.apply(point).map(f64::from);
+                [x, y]
+            })
+            .collect();
+        for triangle in part.mesh.triangles() {
+            triangles.push(triangle.map(|corner| points[corner as usize]));
+        }
+    }
+    triangles
 }
 
 /// The parts that can't be arranged because they are too big for the
@@ -350,7 +489,7 @@ fn turned_outlines(
 
 /// The centers of the half squares that the triangles cover, seen from
 /// above.
-fn shadow(triangles: &[[[f64; 2]; 3]], fine: f64) -> Vec<[f64; 2]> {
+pub(crate) fn shadow(triangles: &[[[f64; 2]; 3]], fine: f64) -> Vec<[f64; 2]> {
     let mut covered: FxHashMap<(i64, i64), ()> = FxHashMap::default();
     for triangle in triangles {
         let low = triangle.iter().map(|p| p[1]).fold(f64::MAX, f64::min);

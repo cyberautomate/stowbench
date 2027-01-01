@@ -295,6 +295,7 @@ fn main() {
             gap: GAP,
             by_color: false,
             lay_flat: false,
+            keep_by_hand: false,
         },
     };
     results.measure("Arrange 500 parts on plates", || {
