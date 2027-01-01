@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use stowbench_engine::{
     Amount, Bounds, CheckError, Command, Dab, EditError, Format, History, Mesh, MeshCheck, Model,
     OpenError, PaletteChange, Place, ProblemKind, Progress, SaveError, Surfaces, expect_memory,
-    open_file_with, save_copy_with, simplify_model,
+    open_file_with, plate_path, save_copy_with, save_plates, simplify_model,
 };
 
 use crate::text;
@@ -741,12 +741,27 @@ impl Session {
 
     /// Starts saving a copy in the background. `on_done` works as it does for
     /// [`Session::open`]. Does nothing if a copy is already being saved.
+    #[cfg(test)]
     pub fn save(
         &mut self,
         path: PathBuf,
         format: Format,
         may_replace: bool,
         keep: Option<Vec<bool>>,
+        on_done: impl FnOnce() + Send + 'static,
+    ) {
+        self.save_as(path, format, may_replace, keep, false, on_done);
+    }
+
+    /// Works like [`Session::save`]. With `by_plate`, saves one file for
+    /// each print plate, named after `path`.
+    pub fn save_as(
+        &mut self,
+        path: PathBuf,
+        format: Format,
+        may_replace: bool,
+        keep: Option<Vec<bool>>,
+        by_plate: bool,
         on_done: impl FnOnce() + Send + 'static,
     ) {
         let Some(open) = &self.model else {
@@ -757,7 +772,8 @@ impl Session {
         }
         let mut model = Arc::clone(open.model());
         // Only some of the parts: the file then holds less than the model.
-        let is_part = keep.is_some();
+        let by_plate = by_plate && open.model().plates.is_some_and(|plates| plates.count > 1);
+        let is_part = keep.is_some() || by_plate;
         if let Some(keep) = keep {
             let mut some = Model::clone(&model);
             let mut index = 0;
@@ -770,20 +786,25 @@ impl Session {
         let (sender, result) = channel();
         self.problem = None;
         self.saved = None;
-        let file_name = file_name(&path);
+        let file_name = if by_plate {
+            let count = model.plates.map_or(1, |plates| plates.count);
+            let [first, last] = [1, count].map(|plate| file_name(&plate_path(&path, plate)));
+            text::plate_files(&first, &last)
+        } else {
+            file_name(&path)
+        };
         let progress = Progress::default();
         let shown = progress.clone();
         let saved = Arc::clone(&model);
         let thread = thread::spawn(move || {
             let _done = OnDrop::new(on_done);
             let sender = sender;
-            let _ = sender.send(save_copy_with(
-                &model,
-                &path,
-                format,
-                may_replace,
-                &progress,
-            ));
+            let result = if by_plate {
+                save_plates(&model, &path, format, may_replace, &progress).map(drop)
+            } else {
+                save_copy_with(&model, &path, format, may_replace, &progress)
+            };
+            let _ = sender.send(result);
         });
         self.saving = Some(Saving {
             file_name,

@@ -428,6 +428,15 @@ Under **Add your own printer**, type a name and the three sizes, and press **Kee
 5. **Placing.** Each part is turned, moved so its outline is at its spot, and lowered so the lowest point of its group is on the plate.
 6. **Too big.** Something taller than the printer, or wider than the plate in every turn, is listed in the panel and stays where it was.
 
-The plates sit side by side along X, with a fifth of a plate between them, as Bambu Studio draws them. The model remembers their size and number, and the view draws their outlines with numbers. Which plate a part is on follows from where it sits. Saving the plates for each slicer, and moving parts by hand, come in [later tickets](https://github.com/cyberautomate/stowbench/issues/63).
+The plates sit side by side along X, with a fifth of a plate between them, as Bambu Studio draws them. The model remembers their size and number, and the view draws their outlines with numbers. Which plate a part is on follows from where it sits: the plate under the middle of its group, seen from above. Moving parts by hand comes in a [later ticket](https://github.com/cyberautomate/stowbench/issues/64).
+
+**Saving the plates** (*ticket: [save plates for each slicer](https://github.com/cyberautomate/stowbench/issues/63)*):
+
+- **Bambu Studio and OrcaSlicer** put their plates in a square grid: as many columns as the square root of the count, rounded up, filled row by row, with each row a plate and a fifth further towards the front. StowBench moves each group to the same spot on that plate in the grid, and lists the plates in `Metadata/model_settings.config`. They count the plates from that list, and put each part on the plate under it.
+- **PrusaSlicer 2.9** and later reads the beds of a project side by side, a fifth of a bed apart, which is how StowBench lays them out, so nothing moves. It shows at most nine beds. It then lays them out in its own grid.
+- **One file for each plate** saves each plate's parts in a file of their own, moved onto the first plate. Parts that are on no plate are left out, and the save window says so.
+- StowBench also writes a small file of its own, `Metadata/StowBench_plates.config`, with the size and number of plates and their layout. Slicers ignore it. When StowBench opens the file again, it reads it and moves the groups back into a row, so the plates are the same. See [file formats](file-formats.md).
+
+The layouts come from the slicers' published source: `PartPlate.cpp` in Bambu Studio and `MultipleBeds.cpp` in PrusaSlicer 2.9.
 
 **Speed:** 500 parts, with 2 million triangles in all, are arranged in about 2 seconds. See [speed](speed.md).

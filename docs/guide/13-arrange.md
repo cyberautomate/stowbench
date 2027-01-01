@@ -23,7 +23,9 @@
 - Parts in one group stay together, in the same places beside each other. A group rests on its lowest point.
 - StowBench looks at each part's outline from above, not just its box, so an L-shaped part can fit into the corner of another. It doesn't put a small part inside a ring or under an overhang.
 - Arranging is one step, which **Undo** takes back.
-- The plates are saved with the model in a later version. For now, a saved copy keeps the parts where they are, side by side.
+- A 3MF saved for **Bambu Studio or OrcaSlicer** opens there with the same plates and the same parts on each. A 3MF for **PrusaSlicer 2.9** or later opens with the parts on the same beds, up to nine. StowBench opens its own saved files with the same plates.
+- For another program, or a slicer that shows one plate, choose **One file for each plate** when you save. Each file has only the parts of one plate, and is named after the file you choose with the plate number, such as "Dragon plate 2.3mf".
+- Choose the same printer in the slicer as in Arrange. Slicers place their plates by the size of their own printer.
 
 ## When something goes wrong
 

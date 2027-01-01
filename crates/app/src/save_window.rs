@@ -1,7 +1,7 @@
 //! The window that asks how to save a copy.
 
 use eframe::egui::{self, RichText};
-use stowbench_engine::{Format, Slicer, losses};
+use stowbench_engine::{Format, Loss, Slicer, has_parts_off_plates, losses};
 
 use crate::look;
 use crate::session::OpenModel;
@@ -13,6 +13,8 @@ pub struct SaveWindow {
     slicer: Option<Slicer>,
     /// True if hidden parts are left out.
     only_shown: bool,
+    /// True for one file for each print plate.
+    by_plate: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,9 +28,17 @@ pub enum Answer {
     /// The window stays open.
     Undecided,
     Cancel,
-    /// Saves in this format. The second says whether to leave out the parts
-    /// that are hidden.
-    Save(Format, bool),
+    /// Saves in this format.
+    Save(Format, Choices),
+}
+
+/// The other choices in the window.
+#[derive(Clone, Copy)]
+pub struct Choices {
+    /// Leaves out the parts that are hidden.
+    pub only_shown: bool,
+    /// One file for each print plate.
+    pub by_plate: bool,
 }
 
 impl SaveWindow {
@@ -38,6 +48,7 @@ impl SaveWindow {
             // People most likely go back to the slicer the file came from.
             slicer: Some(model.model().slicer.unwrap_or(Slicer::Bambu)),
             only_shown: false,
+            by_plate: false,
         }
     }
 
@@ -75,7 +86,20 @@ impl SaveWindow {
                 }
             }
 
-            let losses = losses(model.model(), self.format());
+            let has_plates = model.model().plates.is_some_and(|plates| plates.count > 1);
+            if has_plates {
+                ui.add_space(8.0);
+                ui.checkbox(&mut self.by_plate, text::SAVE_BY_PLATE)
+                    .on_hover_text(text::SAVE_BY_PLATE_HINT);
+                if self.by_plate && has_parts_off_plates(model.model()) {
+                    ui.label(RichText::new(text::SAVE_OFF_PLATES).small());
+                }
+            }
+            let by_plate = has_plates && self.by_plate;
+            let losses: Vec<_> = losses(model.model(), self.format())
+                .into_iter()
+                .filter(|loss| !by_plate || !matches!(loss, Loss::Plates | Loss::PlatesPastNine))
+                .collect();
             if !losses.is_empty() {
                 ui.add_space(8.0);
                 ui.label(RichText::new(text::SAVE_LOSSES).strong());
@@ -106,9 +130,15 @@ impl SaveWindow {
 
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.button(text::SAVE_CHOOSE).clicked() {
+                if ui.add(look::main_button(ui, text::SAVE_CHOOSE)).clicked() {
                     let only_shown = self.only_shown && model.visible.contains(&false);
-                    answer = Answer::Save(self.format(), only_shown);
+                    answer = Answer::Save(
+                        self.format(),
+                        Choices {
+                            only_shown,
+                            by_plate,
+                        },
+                    );
                 }
                 if ui.button(text::CANCEL).clicked() {
                     answer = Answer::Cancel;

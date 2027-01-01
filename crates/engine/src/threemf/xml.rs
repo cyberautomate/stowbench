@@ -422,7 +422,7 @@ pub fn read_prusa_project(text: &mut dyn BufRead) -> Result<Project, Damaged> {
 }
 
 /// Settings are small. This keeps a harmful file from using much memory.
-fn small_file(text: &mut dyn BufRead) -> Result<String, Damaged> {
+pub(crate) fn small_file(text: &mut dyn BufRead) -> Result<String, Damaged> {
     const MOST: u64 = 16 * 1024 * 1024;
     let mut contents = String::new();
     let length = text

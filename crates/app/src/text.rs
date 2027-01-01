@@ -213,6 +213,9 @@ pub const SAVE_LOSSES: &str = "The copy won't have:";
 pub const SAVE_PRINTER: &str = "To show the colors, the slicer will open this file with a general printer. Choose your own printer there.";
 pub const SAVE_HIDDEN: &str = "Hidden parts are saved too.";
 pub const SAVE_ONLY_SHOWN: &str = "Save only the parts that are shown";
+pub const SAVE_BY_PLATE: &str = "One file for each plate";
+pub const SAVE_BY_PLATE_HINT: &str = "Each file has only the parts on its plate, on the first plate. The files are named after the one you choose, with the plate number, such as \"Dragon plate 2.3mf\".";
+pub const SAVE_OFF_PLATES: &str = "Parts that are on no plate are in none of the files.";
 pub const SAVE_CHOOSE: &str = "Choose where to save…";
 pub const CANCEL: &str = "Cancel";
 pub const UNSAVED_TITLE: &str = "Save your changes?";
@@ -317,6 +320,11 @@ pub fn large_model(limit: usize) -> String {
 
 pub fn saving(file: &str) -> String {
     format!("Saving {file}…")
+}
+
+/// The files of a save with one file for each plate.
+pub fn plate_files(first: &str, last: &str) -> String {
+    format!("{first} to {last}")
 }
 
 pub fn saved(file: &str) -> String {

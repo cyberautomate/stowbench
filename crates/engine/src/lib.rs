@@ -19,6 +19,7 @@ mod obj;
 mod open;
 mod paint;
 mod parallel;
+mod plates;
 mod progress;
 mod rebuild;
 mod repair;
@@ -47,7 +48,10 @@ pub use fit::{
 pub use model::{Bounds, Mesh, Model, Part, Placement, Plates, Printer, Slicer};
 pub use open::{FileType, Note, OPENS, OpenError, Opened, open_file, open_file_with};
 pub use paint::{Filament, FilamentNumber, Paint, PaintBlock};
+pub use plates::{group_plates, has_parts_off_plates, plate_models};
 pub use progress::{Progress, expect_memory};
 pub use rebuild::Estimate;
-pub use save::{Format, Loss, SaveError, losses, save_copy, save_copy_with};
+pub use save::{
+    Format, Loss, SaveError, losses, plate_path, save_copy, save_copy_with, save_plates,
+};
 pub use split::{DEPTH, Look, SMALLEST_AREA, SmallArea, SplitWay, SplitWhat, is_painted, look};

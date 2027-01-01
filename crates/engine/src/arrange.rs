@@ -34,7 +34,7 @@ const SQUARES: f64 = 256.0;
 
 /// Plates sit side by side, with a fifth of a plate between them, as
 /// Bambu Studio draws them.
-const BETWEEN_PLATES: f64 = 0.2;
+pub(crate) const BETWEEN_PLATES: f64 = 0.2;
 
 /// How to arrange parts.
 #[derive(Clone, Copy, Debug, PartialEq)]

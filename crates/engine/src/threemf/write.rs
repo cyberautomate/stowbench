@@ -22,8 +22,9 @@ use zip::write::SimpleFileOptions;
 
 use super::xml::name_of_profile;
 use super::{BAMBU_PARTS, BAMBU_PROJECT, PRUSA_PARTS, PRUSA_PROJECT};
-use crate::model::{Mesh, Model, Part, Placement, Printer, Slicer};
+use crate::model::{Mesh, Model, Part, Placement, Plates, Printer, Slicer};
 use crate::paint::{Filament, FilamentNumber, Paint};
+use crate::plates::{self, Layout, PLATES_FILE};
 use crate::save::plain_name;
 
 const TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -51,9 +52,20 @@ const COLORS: u32 = 1;
 /// can hold.
 const LARGE: usize = 20_000_000;
 
+/// The print plates of a model, as they go into a file.
+pub(crate) struct PlatesInFile {
+    pub plates: Plates,
+    /// The plate of each group, if it is on one.
+    pub of_groups: Vec<Option<usize>>,
+    /// How the plates are laid out in the file. Groups are moved from
+    /// StowBench's layout to this one as they are written.
+    pub layout: Layout,
+}
+
 pub(crate) fn write(
     model: &Model,
     slicer: Option<Slicer>,
+    plates: Option<&PlatesInFile>,
     file: &mut (impl Write + Seek),
 ) -> io::Result<()> {
     let options = SimpleFileOptions::default()
@@ -67,8 +79,12 @@ pub(crate) fn write(
     archive.write_all(LINKS.as_bytes())?;
     archive.start_file("3D/3dmodel.model", options)?;
     let mut text = io::BufWriter::with_capacity(1 << 16, archive);
-    let settings = write_model(model, slicer, &mut text)?;
+    let settings = write_model(model, slicer, plates, &mut text)?;
     let mut archive = text.into_inner().map_err(io::IntoInnerError::into_error)?;
+    if let Some(plates) = plates {
+        archive.start_file(PLATES_FILE, options)?;
+        archive.write_all(plates::to_text(&plates.plates, plates.layout).as_bytes())?;
+    }
     if let Some(slicer) = slicer {
         let name = match slicer {
             Slicer::Bambu => BAMBU_PARTS,
@@ -94,7 +110,20 @@ pub(crate) fn write(
 
 /// Writes the main file. Returns what to say about the parts in the slicer's
 /// own file.
-fn write_model(model: &Model, slicer: Option<Slicer>, file: &mut impl Write) -> io::Result<String> {
+fn write_model(
+    model: &Model,
+    slicer: Option<Slicer>,
+    plates: Option<&PlatesInFile>,
+    file: &mut impl Write,
+) -> io::Result<String> {
+    let shifts = plates.map_or_else(Vec::new, |plates| {
+        plates::shifts(&plates.plates, &plates.of_groups, plates.layout)
+    });
+    // For Bambu Studio and OrcaSlicer: the object and its copy number of each
+    // group, by plate.
+    let mut on_plates: Vec<Vec<(u32, usize)>> =
+        vec![Vec::new(); plates.map_or(0, |plates| plates.plates.count)];
+    let mut copies: HashMap<u32, usize> = HashMap::new();
     let mut groups = vec![Vec::new(); model.groups.len()];
     for part in &model.parts {
         groups[part.group].push(part);
@@ -141,7 +170,7 @@ fn write_model(model: &Model, slicer: Option<Slicer>, file: &mut impl Write) -> 
     };
     let mut build = String::new();
     let mut settings = String::new();
-    for (parts, name) in groups.iter().zip(&model.groups) {
+    for (group, (parts, name)) in groups.iter().zip(&model.groups).enumerate() {
         let (object, placement) = match parts[..] {
             [] => continue,
             [part] => {
@@ -181,8 +210,23 @@ fn write_model(model: &Model, slicer: Option<Slicer>, file: &mut impl Write) -> 
                 (object, Placement::IDENTITY)
             }
         };
+        let placement = match shifts.get(group) {
+            Some(&[x, y]) if x != 0.0 || y != 0.0 => {
+                placement.then(&Placement::shift([x as f32, y as f32, 0.0]))
+            }
+            _ => placement,
+        };
         let transform = transform(&placement);
         let _ = writeln!(build, r#"<item objectid="{object}"{transform}/>"#);
+        let copy = copies.entry(object).or_default();
+        let plate = plates.and_then(|plates| plates.of_groups.get(group).copied().flatten());
+        if let Some(list) = plate.and_then(|plate| on_plates.get_mut(plate)) {
+            list.push((object, *copy));
+        }
+        *copy += 1;
+    }
+    if slicer == Some(Slicer::Bambu) {
+        settings += &bambu_plates(&on_plates);
     }
     write!(
         objects.file,
@@ -232,6 +276,30 @@ fn bambu_settings(object: u32, name: &str, pieces: &[(u32, String, &Part)]) -> S
         );
     }
     text + "</object>\n"
+}
+
+/// The plates for Bambu Studio and OrcaSlicer, each with what is on it. They
+/// use the list to know how many plates there are. Which plate a part is on
+/// follows from where it sits.
+fn bambu_plates(on_plates: &[Vec<(u32, usize)>]) -> String {
+    let mut text = String::new();
+    let mut identity = 0;
+    for (plate, objects) in on_plates.iter().enumerate() {
+        let _ = writeln!(
+            text,
+            "<plate>\n<metadata key=\"plater_id\" value=\"{}\"/>\n<metadata key=\"plater_name\" value=\"\"/>\n<metadata key=\"locked\" value=\"false\"/>",
+            plate + 1
+        );
+        for (object, copy) in objects {
+            identity += 1;
+            let _ = writeln!(
+                text,
+                "<model_instance>\n<metadata key=\"object_id\" value=\"{object}\"/>\n<metadata key=\"instance_id\" value=\"{copy}\"/>\n<metadata key=\"identify_id\" value=\"{identity}\"/>\n</model_instance>"
+            );
+        }
+        text += "</plate>\n";
+    }
+    text
 }
 
 /// Lists the filaments in the standard way.

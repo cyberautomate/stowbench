@@ -21,9 +21,10 @@ use std::sync::Arc;
 use crate::model::{Mesh, Model, Part, Placement, Slicer};
 use crate::open::{Note, OpenError, Opened};
 use crate::paint::{Filament, FilamentNumber, MOST_FILAMENTS, Paint, Spot};
+use crate::plates::{self, PLATES_FILE};
 use crate::progress::Progress;
 use package::Package;
-pub(crate) use write::{keeps_names_for_bambu, write};
+pub(crate) use write::{PlatesInFile, keeps_names_for_bambu, write};
 use xml::{ColorAt, Contents, Damaged, Object, Project, Settings};
 
 /// Where slicers describe the pieces of each object.
@@ -161,17 +162,34 @@ pub(crate) fn read(file: File, progress: &Progress) -> Result<Opened, OpenError>
     if colors.are_simplified {
         notes.push(Note::ColorsSimplified);
     }
-    Ok(Opened {
-        model: Model {
-            parts: assembly.parts,
-            palette: colors.palette,
-            groups: assembly.groups,
-            slicer,
-            printer,
-            plates: None,
-        },
-        notes,
-    })
+    let mut model = Model {
+        parts: assembly.parts,
+        palette: colors.palette,
+        groups: assembly.groups,
+        slicer,
+        printer,
+        plates: None,
+    };
+    // Plates that StowBench saved. A file that can't be read is opened
+    // without them.
+    if assembly.package.contains(PLATES_FILE)
+        && let Ok(Some((plates, layout))) = assembly.package.read(PLATES_FILE, |text| {
+            Ok(plates::from_text(&xml::small_file(text)?))
+        })
+    {
+        // Back from the slicer's layout to StowBench's.
+        let of_groups: Vec<_> = plates::group_middles(&model)
+            .into_iter()
+            .map(|middle| plates.plate_in(layout, middle?))
+            .collect();
+        let back: Vec<_> = plates::shifts(&plates, &of_groups, layout)
+            .into_iter()
+            .map(|[x, y]| [-x, -y])
+            .collect();
+        plates::shifted(&mut model, &back);
+        model.plates = Some(plates);
+    }
+    Ok(Opened { model, notes })
 }
 
 /// One printable shape from an object's mesh.

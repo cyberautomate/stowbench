@@ -26,7 +26,7 @@ use crate::paint::{PaintTool, PaletteStep, swatch};
 use crate::rebuild::RebuildTool;
 use crate::repair::RepairTool;
 use crate::resize::ResizeTool;
-use crate::save_window::{Answer, SaveWindow};
+use crate::save_window::{Answer, Choices, SaveWindow};
 use crate::session::{CheckState, MOST_SMOOTH_TRIANGLES, OpenModel, Session};
 use crate::settings::{Settings, Unit};
 use crate::simplify::SimplifyTool;
@@ -271,7 +271,7 @@ impl StowBench {
         context: &egui::Context,
         frame: &eframe::Frame,
         format: Format,
-        only_shown: bool,
+        choices: Choices,
     ) {
         let Some(model) = self.session.model() else {
             return;
@@ -297,10 +297,15 @@ impl StowBench {
             may_replace = false;
         }
         let context = context.clone();
-        let keep = only_shown.then(|| model.visible.clone());
-        self.session.save(path, format, may_replace, keep, move || {
-            context.request_repaint();
-        });
+        let keep = choices.only_shown.then(|| model.visible.clone());
+        // The dialog only asked about the name chosen, not the names of the
+        // plates.
+        let may_replace = may_replace && !choices.by_plate;
+        let by_plate = choices.by_plate;
+        self.session
+            .save_as(path, format, may_replace, keep, by_plate, move || {
+                context.request_repaint();
+            });
     }
 
     fn tools(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
@@ -1170,8 +1175,8 @@ impl eframe::App for StowBench {
             match window.show(&context, model) {
                 Answer::Undecided => self.save_window = Some(window),
                 Answer::Cancel => {}
-                Answer::Save(format, only_shown) => {
-                    self.choose_where_to_save(&context, frame, format, only_shown);
+                Answer::Save(format, choices) => {
+                    self.choose_where_to_save(&context, frame, format, choices);
                 }
             }
         } else if let Some(peg) = asked.save_test {
