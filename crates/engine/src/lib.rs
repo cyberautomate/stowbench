@@ -29,6 +29,7 @@ mod save;
 mod simplify;
 mod split;
 mod stl;
+mod text;
 mod threemf;
 mod tree;
 
@@ -57,3 +58,4 @@ pub use save::{
     Format, Loss, SaveError, losses, plate_path, save_copy, save_copy_with, save_plates,
 };
 pub use split::{DEPTH, Look, SMALLEST_AREA, SmallArea, SplitWay, SplitWhat, is_painted, look};
+pub use text::{FontData, SINK, TextEdit, TextError, add_text, letter_outlines};

@@ -12,6 +12,7 @@ mod check_panel;
 mod connect;
 mod crash;
 mod cut;
+mod edit;
 mod fit;
 mod guide;
 mod leave;

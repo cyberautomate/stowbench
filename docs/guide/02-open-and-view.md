@@ -33,5 +33,5 @@ Press **Settings** at the bottom left.
 
 ## When something goes wrong
 
-- A file that won't open shows a message that says why. See [Messages and what to do](15-messages.md).
+- A file that won't open shows a message that says why. See [Messages and what to do](16-messages.md).
 - A very large model can turn slowly. [Simplify](07-simplify.md) makes it lighter.
