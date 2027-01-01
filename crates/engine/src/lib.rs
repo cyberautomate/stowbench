@@ -26,6 +26,7 @@ mod rebuild;
 mod repair;
 mod ring;
 mod save;
+mod shape;
 mod simplify;
 mod split;
 mod stl;
@@ -57,5 +58,6 @@ pub use rebuild::Estimate;
 pub use save::{
     Format, Loss, SaveError, losses, plate_path, save_copy, save_copy_with, save_plates,
 };
+pub use shape::{OnFace, Shape, ShapeEdit, add_shape};
 pub use split::{DEPTH, Look, SMALLEST_AREA, SmallArea, SplitWay, SplitWhat, is_painted, look};
 pub use text::{FontData, SINK, TextEdit, TextError, add_text, letter_outlines};

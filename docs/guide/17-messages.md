@@ -167,7 +167,7 @@ From [Add text](14-add-text.md).
 From [Add text](14-add-text.md). Some fonts build a letter from pieces that cross each other. Inter, which comes with StowBench, doesn't.
 
 **It doesn't fit on the flat face that you clicked. Make it smaller, turn it, or move it further in.**
-From [Add text](14-add-text.md). Raised text must stand wholly on one flat face.
+From [Add text](14-add-text.md) or [Add shapes](15-add-shapes.md). Raised text, or the base of a shape, must stand wholly on one flat face.
 
 **The engraving would be too near the edge of the face. Make the text smaller, or move it further in.**
 From [Add text](14-add-text.md). Engraving keeps a wall at least as thick as a connector's between the letters and the edge.

@@ -38,4 +38,4 @@
 - **The engraving would come out of the part somewhere else:** the part is thinner than the depth there. Choose a smaller depth.
 - **The letters of this font are drawn from pieces that overlap:** some fonts build a letter from pieces that cross. Try another font.
 
-See [Messages and what to do](16-messages.md) for every message.
+See [Messages and what to do](17-messages.md) for every message.

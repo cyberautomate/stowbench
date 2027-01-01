@@ -540,6 +540,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Move { shift, .. } if shift == &[0.0, 0.0] => "turn",
         Command::Move { .. } => "move",
         Command::Text(_) => "add text",
+        Command::Shape(_) => "add a shape",
         Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
@@ -564,6 +565,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Arrange { .. } => "Arranging…",
         Command::Move { .. } => "Moving…",
         Command::Text(_) => "Adding text…",
+        Command::Shape(_) => "Adding a shape…",
         Command::Rename { .. } => "Renaming…",
     }
 }
@@ -667,7 +669,38 @@ pub const ARRANGE_TURN_LEFT: &str = "Turn left";
 pub const ARRANGE_TURN_RIGHT: &str = "Turn right";
 pub const ARRANGE_TURN_HINT: &str = "Turns it 15° round the vertical, seen from above.";
 
-pub const EDIT_ABOUT: &str = "Adds raised or engraved text to a flat face of the model.";
+pub const EDIT_ABOUT: &str =
+    "Adds raised or engraved text to a flat face of the model, or a simple shape.";
+pub const EDIT_ADDS_TEXT: &str = "Text";
+pub const EDIT_ADDS_SHAPE: &str = "Shape";
+pub const EDIT_SHAPE: &str = "Shape";
+pub const EDIT_BOX: &str = "Box";
+pub const EDIT_CYLINDER: &str = "Cylinder";
+pub const EDIT_CONE: &str = "Cone";
+pub const EDIT_SPHERE: &str = "Sphere";
+pub const EDIT_WIDTH: &str = "Width";
+pub const EDIT_WIDTH_HINT: &str = "How wide the box is, before it is turned.";
+pub const EDIT_SHAPE_DEPTH: &str = "Depth";
+pub const EDIT_SHAPE_DEPTH_HINT: &str =
+    "How far the box goes from front to back, before it is turned.";
+pub const EDIT_SHAPE_HEIGHT: &str = "Height";
+pub const EDIT_SHAPE_HEIGHT_HINT: &str = "How far the shape stands up from the face or the plate. On a face it also goes 0.2 mm into it, so the slicer joins it to the model.";
+pub const EDIT_DIAMETER: &str = "Diameter";
+pub const EDIT_DIAMETER_HINT: &str = "How wide the round base is.";
+pub const EDIT_SPHERE_HINT: &str =
+    "How wide the ball is. On a face it goes 0.2 mm into it, so it stands 0.2 mm less than this.";
+pub const EDIT_WHERE: &str = "Where";
+pub const EDIT_ON_FACE: &str = "On a face";
+pub const EDIT_ALONE: &str = "Alone on the plate";
+pub const EDIT_SHAPE_TURN_HINT: &str =
+    "Turns the shape round, anticlockwise seen from above the face.";
+pub const EDIT_NO_FILAMENT: &str = "Not chosen";
+pub const EDIT_SHAPE_CLICK: &str = "Click a flat face to stand the shape on it.";
+pub const EDIT_SHAPE_DRAG: &str =
+    "Drag the shape to move it along the face, or click another face.";
+pub const EDIT_SHAPE_ALONE: &str =
+    "The shape goes beside the model. Click a face to stand it there instead.";
+pub const EDIT_ADD_SHAPE: &str = "Add shape";
 pub const EDIT_SAMPLE: &str = "Hello";
 pub const EDIT_TEXT: &str = "Text";
 pub const EDIT_FONT: &str = "Font";

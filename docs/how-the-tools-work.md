@@ -463,3 +463,16 @@ The layouts come from the slicers' published source: `PartPlate.cpp` in Bambu St
 3. **On the face.** The clicked spot and the way its triangle faces give a plane. Up on the face is the way up the model, or towards the back when the face lies flat; across is at right angles to both. **Turn** turns these round the face's direction.
 4. **Raised** text is a solid: the filled letters at the bottom and top, and a wall along every loop. It starts 0.2 mm inside the face and stands up by the height asked for, so the slicer joins it to the model. Every corner of its loops must lie on a triangle of the clicked face, or it is refused. It becomes a new part in the model's group, with the filament chosen.
 5. **Engraved** text is cut into the face the same way as connector holes: the face is filled again with the letters left out, and each letter gets walls and a floor at the depth asked for. The walls face into the letter, and islands such as the middle of an o keep their top. The letters must stay clear of the face's edge by the thinnest wall that connectors allow, and the floor must be inside the part. See [connector holes on flat faces](adr/0010-connector-holes-on-flat-faces.md).
+
+## Add shapes
+
+*Tickets: [spec](https://github.com/cyberautomate/stowbench/issues/67), [simple shapes](https://github.com/cyberautomate/stowbench/issues/69)*
+
+**What you do:** choose **Edit**, then **Shape**. Choose a box, cylinder, cone or sphere and its size, click a flat face or choose **Alone on the plate**, and press **Add shape**. It is one step that **Undo** takes back.
+
+**What happens:**
+
+1. **The shape.** Every shape is made by turning an outline round a middle line: a cylinder is a rectangle turned round, a cone a triangle, a sphere a half circle. A box is a cylinder of four sides, stretched to the width and depth asked for. The ends are closed with a point on the middle line, so the part is always closed. Round shapes get enough sides that none is more than 0.01 mm from a true circle, from 16 to 256 round.
+2. **On a face.** The plane of the clicked face is found the same way as for text, and the shape stands on it, pointing straight out. It starts 0.2 mm inside the face so the slicer joins it. Where the shape meets the face (its base, or the small circle where a ball goes into it) must lie wholly on the clicked face, checked the same way as raised text. It becomes a new part in the model's group, with the filament chosen or the part's.
+3. **Alone.** The shape stands on the plate at the height of the model's lowest point, 5 mm to the right of the model (the gap Arrange leaves), level with its middle from front to back. It becomes a new part in a new group named after the shape.
+4. **Before it is added,** the app draws the shape as lines: loops at its base and top, and lines up its sides.

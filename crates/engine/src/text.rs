@@ -503,19 +503,7 @@ impl TextEdit {
     /// Across and up on the face, in the model, after turning. Up is the way
     /// up the model, or towards the back on a face that lies flat.
     fn axes(&self) -> (Point, Point, Point) {
-        let out = unit(self.place.normal);
-        let towards = if out[2].abs() < 0.9 {
-            [0.0, 0.0, 1.0]
-        } else {
-            [0.0, 1.0, 0.0]
-        };
-        let along = dot(towards, out);
-        let up = unit(std::array::from_fn(|k| towards[k] - along * out[k]));
-        let right = cross(up, out);
-        let (sin, cos) = self.turn.to_radians().sin_cos();
-        let turned_right = std::array::from_fn(|k| cos * right[k] + sin * up[k]);
-        let turned_up = std::array::from_fn(|k| -sin * right[k] + cos * up[k]);
-        (turned_right, turned_up, out)
+        face_axes(self.place.normal, self.turn)
     }
 
     /// Where a spot of the text, with a height above the face, is in the model.
@@ -532,6 +520,25 @@ impl TextEdit {
             .map(|outline| outline.iter().map(|&spot| self.place(spot, 0.0)).collect())
             .collect())
     }
+}
+
+/// Across, up and out on a face that faces `normal`, turned anticlockwise
+/// by `turn` degrees seen from outside. Up is the way up the model, or
+/// towards the back on a face that lies flat.
+pub(crate) fn face_axes(normal: Point, turn: f64) -> (Point, Point, Point) {
+    let out = unit(normal);
+    let towards = if out[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let along = dot(towards, out);
+    let up = unit(std::array::from_fn(|k| towards[k] - along * out[k]));
+    let right = cross(up, out);
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let turned_right = std::array::from_fn(|k| cos * right[k] + sin * up[k]);
+    let turned_up = std::array::from_fn(|k| -sin * right[k] + cos * up[k]);
+    (turned_right, turned_up, out)
 }
 
 /// Adds raised or engraved text to a model.
