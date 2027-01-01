@@ -9,6 +9,7 @@ use stowbench_engine::{CLEARANCE, Command, Joint, Model, Peg, PegShape, Target, 
 
 use crate::app::progress_bar;
 use crate::brush::on_screen;
+use crate::look;
 use crate::session::OpenModel;
 use crate::settings::Unit;
 use crate::text;
@@ -108,7 +109,7 @@ impl ConnectTool {
         model: &mut OpenModel,
         unit: Unit,
     ) -> Option<ConnectAsk> {
-        ui.heading(text::TOOL_CONNECT);
+        look::heading(ui, text::TOOL_CONNECT);
         ui.label(text::CONNECT_ABOUT);
         ui.add_space(4.0);
         if let Some((command, progress)) = model.changing() {
@@ -191,7 +192,7 @@ impl ConnectTool {
         ui.add_space(4.0);
         let can_add = joint.is_some() && !self.spots.is_empty();
         if ui
-            .add_enabled(can_add, egui::Button::new(text::CONNECT_ADD))
+            .add_enabled(can_add, look::main_button(ui, text::CONNECT_ADD))
             .clicked()
             && let Some(joint) = joint
         {

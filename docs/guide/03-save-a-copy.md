@@ -19,4 +19,5 @@
 - StowBench writes the copy, opens it again and checks that it matches the model before it gives it its name. If anything goes wrong, a file that was already there stays as it was.
 - The window lists what the copy won't have, such as the colors in an STL file, or slicer settings from the file you opened.
 - Hidden parts are saved too, unless you choose **Save only the parts that are shown**.
+- A model arranged on more than one plate keeps its plates in a 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer. **One file for each plate** saves each plate in a file of its own instead, named after the file you choose with the plate number. See [Arrange on print plates](13-arrange.md).
 - If you change a model and then close StowBench or open another file, it asks whether to save your changes first.

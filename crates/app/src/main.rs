@@ -5,6 +5,7 @@
 
 mod about;
 mod app;
+mod arrange;
 mod brush;
 mod camera;
 mod check_panel;
@@ -14,6 +15,7 @@ mod cut;
 mod fit;
 mod guide;
 mod leave;
+mod look;
 mod paint;
 mod rebuild;
 mod repair;

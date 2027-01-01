@@ -25,9 +25,9 @@ That is why holes matter. If the skin has a gap, there is no clear inside, and t
 
 *Tickets: [open STL](https://github.com/cyberautomate/stowbench/issues/11), [open OBJ and 3MF](https://github.com/cyberautomate/stowbench/issues/12), [show colors](https://github.com/cyberautomate/stowbench/issues/15), [large models](https://github.com/cyberautomate/stowbench/issues/19)*
 
-**What you do:** press Open, or drop a file on the window. Turn, pan and zoom with the mouse. If the file has more than one part, they are listed by name on the right. Clear the box beside a part to hide it.
+**What you do:** press Open, or drop a file on the window. Turn, pan and zoom with the mouse. If the file has more than one part, they are listed by name on the right, under **Parts**, which opens with a click. Clear the box beside a part to hide it.
 
-The tools are listed on the left, the model is in the middle, and the options for the current tool are on the right. The app follows the Windows light or dark setting, and shows sizes in millimetres. At the bottom left you can choose inches, or a light or dark look that stays the same. The app remembers both choices.
+The tools are listed on the left, the model is in the middle, and the options for the current tool are on the right. The app follows the Windows light or dark setting, and shows sizes in millimetres. Under **Settings** at the bottom left you can choose inches, or a light or dark look that stays the same. The app remembers both choices. How the app looks, and why, is in [the design notes](design.md).
 
 **What happens:**
 
@@ -96,7 +96,7 @@ If a copy is still being saved, the app waits for it. If saving fails or you can
 
 **What you do:** choose **Resize** on the left. Type an exact width, depth or height, or a percentage. The new size is shown under the boxes. Press **Resize**, or Enter, to apply it.
 
-You can add the unit yourself, such as `80mm` or `3in`. Without one, the app uses the unit chosen at the bottom left. Both `12.5` and `12,5` work.
+You can add the unit yourself, such as `80mm` or `3in`. Without one, the app uses the unit chosen under **Settings**. Both `12.5` and `12,5` work.
 
 **What happens:**
 
@@ -412,3 +412,31 @@ A part that is placed with a scale still gets holes of the right size: the hole 
 | Prusa XL | 360 × 360 × 360 |
 
 Under **Add your own printer**, type a name and the three sizes, and press **Keep this printer**. Your printers, and the one you chose last, are kept in the app's settings file. Printer sizes come with the app, because it never downloads anything.
+
+## Arrange on print plates
+
+*Tickets: [spec](https://github.com/cyberautomate/stowbench/issues/61), [pack parts onto plates](https://github.com/cyberautomate/stowbench/issues/62)*
+
+**What you do:** choose **Arrange**, then your printer (the same list as Fit to printer). Set the gap, and choose **Each filament on its own plates** and **Lay flat** if you want them. Press **Arrange**. Only the shown parts are arranged. It is one step that **Undo** takes back.
+
+**What happens:**
+
+1. **What moves together.** The parts of one group move as one, keeping their places beside each other. With **Each filament on its own plates**, the parts of a group that share a filament move as one, so a split model's colors go to different plates.
+2. **Lay flat.** If chosen, each of these is first turned onto its largest flat face: the largest set of triangles in one plane with the whole of it on one side, so it can rest there. A face smaller than 1% of the surface doesn't count, so a round or rippled part stays as it is.
+3. **The outline from above.** Each is seen from above on a grid of small squares: 256 across the plate's longer side, so a square is 0.7 mm on a 180 mm plate and 1.4 mm on a 360 mm one. Its triangles are drawn on a grid twice as fine, which is then turned and laid on the grid of squares. A square that the outline touches at all counts as filled, and the outline is grown by half the gap all round, so two outlines that don't overlap are at least the gap apart. The plate is likewise made smaller by half the gap, so nothing comes closer than the gap to its edge. This is done for 24 turns round the vertical, 15° apart, and turns that give the same outline are dropped.
+4. **Packing.** The largest outlines are placed first, so small parts fill what is left. With the color option, all of one filament is placed before the next, on plates of its own. Every plate remembers, for each column of squares, how high it is filled. An outline drops onto that, like a piece in a falling block game: it stops where the bottom of one of its columns rests on the filled height. StowBench tries every column and every turn on the first plate with room, and picks the spot where the top of the outline ends up lowest, then the one furthest to the left. If no plate has room, a new plate starts. An L-shape can drop into the corner of another, but nothing goes into a ring or under an overhang.
+5. **Placing.** Each part is turned, moved so its outline is at its spot, and lowered so the lowest point of its group is on the plate.
+6. **Too big.** Something taller than the printer, or wider than the plate in every turn, is listed in the panel and stays where it was.
+
+The plates sit side by side along X, with a fifth of a plate between them, as Bambu Studio draws them. The model remembers their size and number, and the view draws their outlines with numbers. Which plate a part is on follows from where it sits: the plate under the middle of its group, seen from above. Moving parts by hand comes in a [later ticket](https://github.com/cyberautomate/stowbench/issues/64).
+
+**Saving the plates** (*ticket: [save plates for each slicer](https://github.com/cyberautomate/stowbench/issues/63)*):
+
+- **Bambu Studio and OrcaSlicer** put their plates in a square grid: as many columns as the square root of the count, rounded up, filled row by row, with each row a plate and a fifth further towards the front. StowBench moves each group to the same spot on that plate in the grid, and lists the plates in `Metadata/model_settings.config`. They count the plates from that list, and put each part on the plate under it.
+- **PrusaSlicer 2.9** and later reads the beds of a project side by side, a fifth of a bed apart, which is how StowBench lays them out, so nothing moves. It shows at most nine beds. It then lays them out in its own grid.
+- **One file for each plate** saves each plate's parts in a file of their own, moved onto the first plate. Parts that are on no plate are left out, and the save window says so.
+- StowBench also writes a small file of its own, `Metadata/StowBench_plates.config`, with the size and number of plates and their layout. Slicers ignore it. When StowBench opens the file again, it reads it and moves the groups back into a row, so the plates are the same. See [file formats](file-formats.md).
+
+The layouts come from the slicers' published source: `PartPlate.cpp` in Bambu Studio and `MultipleBeds.cpp` in PrusaSlicer 2.9.
+
+**Speed:** 500 parts, with 2 million triangles in all, are arranged in about 2 seconds. See [speed](speed.md).

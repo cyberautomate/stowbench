@@ -285,6 +285,7 @@ fn read_any(path: &Path, file_type: FileType, progress: &Progress) -> Result<Ope
                     groups: vec![None],
                     slicer: None,
                     printer: None,
+                    plates: None,
                 },
                 notes: vec![Note::NoUnit],
             }

@@ -19,6 +19,31 @@ pub struct Model {
     pub slicer: Option<Slicer>,
     /// The printer chosen in Bambu Studio or OrcaSlicer, if the file says.
     pub printer: Option<Printer>,
+    /// The print plates that the parts were arranged on, if they were.
+    pub plates: Option<Plates>,
+}
+
+/// Print plates side by side along X, as Arrange lays them out. Plate `k`
+/// covers X from `k * stride` to `k * stride + size[0]`, and Y from 0 to
+/// `size[1]`. Which plate a part is on follows from where it sits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plates {
+    /// Across (X) and front to back (Y), in millimetres.
+    pub size: [f64; 2],
+    pub count: usize,
+    /// From the start of one plate to the start of the next.
+    pub stride: f64,
+}
+
+impl Plates {
+    /// The plate that a spot in the model is over, if any.
+    pub fn plate_at(&self, x: f64, y: f64) -> Option<usize> {
+        if y < 0.0 || y > self.size[1] || x < 0.0 {
+            return None;
+        }
+        let plate = (x / self.stride).floor() as usize;
+        (plate < self.count && x - plate as f64 * self.stride <= self.size[0]).then_some(plate)
+    }
 }
 
 /// What Bambu Studio and OrcaSlicer call a printer and what goes with it.

@@ -57,6 +57,7 @@ These were the results on 2026-12-25 (painting and cutting on 2026-12-26), on a 
 | Paint a band | 0.06 s | 4 MB |
 | Cut a painted model in two | 0.67 s | 172 MB |
 | Split a painted band by color | 3.61 s | 529 MB |
+| Arrange 500 parts on plates (2 million triangles, Bambu Lab A1, 11 plates) | 1.90 s | 8 MB |
 | Resize | less than 0.01 s | none |
 
 A fast brush stroke needs a few steps for each picture on the screen. A fill up to sharp edges is worked out again only when the mouse leaves the area that is shown.

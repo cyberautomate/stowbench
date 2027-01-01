@@ -123,6 +123,7 @@ pub(crate) fn read(bytes: &[u8], progress: &Progress) -> Result<Model, OpenError
         groups: vec![None],
         slicer: None,
         printer: None,
+        plates: None,
     })
 }
 

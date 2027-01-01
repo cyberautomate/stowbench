@@ -21,6 +21,7 @@ pub const TOOL_CUT: &str = "Cut";
 pub const TOOL_SPLIT: &str = "Split by color";
 pub const TOOL_CONNECT: &str = "Connectors";
 pub const TOOL_FIT: &str = "Fit to printer";
+pub const TOOL_ARRANGE: &str = "Arrange";
 pub const CONNECT_ABOUT: &str = "Adds matching holes to two faces that lie on each other, such as the two faces of a cut, and pegs that join them. The pegs are added as parts of their own, ready to print.";
 pub const CONNECT_LOOKING: &str = "Looking for faces that lie on each other…";
 pub const CONNECT_NO_FACES: &str = "No flat faces of two parts lie on each other. Cut the model first with the Cut tool, or show both parts.";
@@ -212,6 +213,9 @@ pub const SAVE_LOSSES: &str = "The copy won't have:";
 pub const SAVE_PRINTER: &str = "To show the colors, the slicer will open this file with a general printer. Choose your own printer there.";
 pub const SAVE_HIDDEN: &str = "Hidden parts are saved too.";
 pub const SAVE_ONLY_SHOWN: &str = "Save only the parts that are shown";
+pub const SAVE_BY_PLATE: &str = "One file for each plate";
+pub const SAVE_BY_PLATE_HINT: &str = "Each file has only the parts on its plate, on the first plate. The files are named after the one you choose, with the plate number, such as \"Dragon plate 2.3mf\".";
+pub const SAVE_OFF_PLATES: &str = "Parts that are on no plate are in none of the files.";
 pub const SAVE_CHOOSE: &str = "Choose where to save…";
 pub const CANCEL: &str = "Cancel";
 pub const UNSAVED_TITLE: &str = "Save your changes?";
@@ -225,17 +229,14 @@ pub const DROP_NOW: &str = "Drop the file to open it";
 
 pub const MODEL: &str = "Model";
 pub const NO_MODEL: &str = "Nothing is open yet.";
-pub const FILE: &str = "File";
 pub const WIDTH: &str = "Width (X)";
 pub const DEPTH: &str = "Depth (Y)";
 pub const HEIGHT: &str = "Height (Z)";
-pub const TRIANGLES: &str = "Triangles";
 pub const FILAMENTS: &str = "Filaments";
 pub const PARTS: &str = "Parts";
 pub const SHOW_ALL: &str = "Show all";
 pub const HIDE_ALL: &str = "Hide all";
 
-pub const VIEW: &str = "View";
 pub const FIT_BUTTON: &str = "Fit to window";
 pub const FIT_HINT: &str = "Home";
 pub const CONTROLS: [(&str, &str); 4] = [
@@ -253,6 +254,12 @@ pub const BRUSH_CONTROLS: [(&str, &str); 5] = [
     ("Reset", "Home"),
 ];
 pub const VIEW_LABEL: &str = "3D view of the model";
+/// A line in a corner of the 3D view.
+pub const VIEW_TIP: &str = "Drag to turn · Right-drag to move · Wheel to zoom";
+pub const BRUSH_VIEW_TIP: &str =
+    "Right-drag to turn · Shift+right-drag to move · Shift+wheel for brush size";
+pub const SETTINGS: &str = "Settings";
+pub const MODEL_SIZE_HINT: &str = "Width (X) × depth (Y) × height (Z), and the number of triangles";
 
 pub const DISMISS: &str = "Close";
 
@@ -313,6 +320,11 @@ pub fn large_model(limit: usize) -> String {
 
 pub fn saving(file: &str) -> String {
     format!("Saving {file}…")
+}
+
+/// The files of a save with one file for each plate.
+pub fn plate_files(first: &str, last: &str) -> String {
+    format!("{first} to {last}")
 }
 
 pub fn saved(file: &str) -> String {
@@ -523,6 +535,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Split { .. } => "split by color",
         Command::Connect { .. } => "connectors",
         Command::Fit { .. } => "fit to printer",
+        Command::Arrange { .. } => "arrange",
         Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
@@ -544,6 +557,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Split { .. } => "Splitting by color…",
         Command::Connect { .. } => "Adding connectors…",
         Command::Fit { .. } => "Cutting to fit…",
+        Command::Arrange { .. } => "Arranging…",
         Command::Rename { .. } => "Renaming…",
     }
 }
@@ -629,6 +643,39 @@ pub const FIT_NUMBERS_HINT: &str = "Both faces of each cut get the same number, 
 pub const FIT_CONNECTORS: &str = "Add connectors";
 pub const FIT_CUT_BUTTON: &str = "Cut to fit";
 
+pub const ARRANGE_ABOUT: &str = "Lays the shown parts out on the print plates of your printer, with as many plates as they need.";
+pub const ARRANGE_GAP: &str = "Gap";
+pub const ARRANGE_GAP_HINT: &str =
+    "The space between parts, and between a part and the edge of its plate.";
+pub const ARRANGE_BY_COLOR: &str = "Each filament on its own plates";
+pub const ARRANGE_BY_COLOR_HINT: &str = "For a printer that prints one color at a time. Parts of one group that have different filaments go to different plates. Turn it off to pack all colors together.";
+pub const ARRANGE_LAY_FLAT: &str = "Lay flat";
+pub const ARRANGE_LAY_FLAT_HINT: &str = "Turns each part onto its largest flat face first. A part with no flat face it can rest on stays as it is.";
+pub const ARRANGE_TO_FIT: &str = "Cut them to fit…";
+pub const ARRANGE_BUTTON: &str = "Arrange";
+
+pub fn arrange_too_big(count: usize) -> String {
+    match count {
+        1 => String::from(
+            "1 part is too big for this printer, however it is turned, and stays where it is:",
+        ),
+        _ => format!(
+            "{count} parts are too big for this printer, however they are turned, and stay where they are:"
+        ),
+    }
+}
+
+pub fn arrange_plates(count: usize) -> String {
+    match count {
+        1 => String::from("The parts are on 1 plate."),
+        _ => format!("The parts are on {count} plates."),
+    }
+}
+
+pub fn arrange_plate(number: usize) -> String {
+    format!("Plate {number}")
+}
+
 pub fn fit_cut(number: usize, axis: &str) -> String {
     format!("Cut {number}, across {axis}")
 }
@@ -656,6 +703,15 @@ pub fn fit_peg(peg: &Peg, unit: Unit) -> String {
         "{shape} pegs, {} wide, in holes {} deep. Change them in Connectors. Faces without room get none.",
         unit.length(peg.width),
         unit.length(peg.depth)
+    )
+}
+
+/// The size of the model on one line, such as "120 × 80 × 45 mm · 5,292
+/// triangles".
+pub fn model_size(width: &str, depth: &str, height: &str, unit: &str, triangles: usize) -> String {
+    format!(
+        "{width} × {depth} × {height} {unit} · {} triangles",
+        count(triangles)
     )
 }
 

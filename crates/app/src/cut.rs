@@ -6,6 +6,7 @@ use stowbench_engine::{Command, Model, Plane, ProblemKind};
 
 use crate::app::progress_bar;
 use crate::brush::on_screen;
+use crate::look;
 use crate::session::{CheckState, OpenModel};
 use crate::settings::Unit;
 use crate::text;
@@ -81,7 +82,7 @@ impl CutTool {
 
     /// Shows the panel. Returns what the person asked for.
     pub fn show(&mut self, ui: &mut egui::Ui, model: &mut OpenModel, unit: Unit) -> Option<CutAsk> {
-        ui.heading(text::TOOL_CUT);
+        look::heading(ui, text::TOOL_CUT);
         ui.label(text::CUT_ABOUT);
         ui.add_space(4.0);
         if let Some((command, progress)) = model.changing() {
@@ -169,7 +170,7 @@ impl CutTool {
             ui.label(text::CUT_MISSES);
         }
         ui.add_space(4.0);
-        let button = ui.add_enabled(goes_through, egui::Button::new(text::CUT_BUTTON));
+        let button = ui.add_enabled(goes_through, look::main_button(ui, text::CUT_BUTTON));
         button
             .clicked()
             .then_some(CutAsk::Cut(Command::Cut { plane, parts }))

@@ -10,6 +10,7 @@ use stowbench_engine::ProblemKind;
 use crate::app::progress_bar;
 use crate::brush::on_screen;
 use crate::camera::Camera;
+use crate::look;
 use crate::session::{CheckState, Finding, OpenModel};
 use crate::text;
 use crate::viewport::Mark;
@@ -39,10 +40,10 @@ impl CheckPanel {
     /// Shows the panel. Moves the camera if the person chose a problem. Returns
     /// true if the person asked for a new check.
     pub fn show(&mut self, ui: &mut egui::Ui, model: &mut OpenModel, camera: &mut Camera) -> bool {
-        ui.heading(text::CHECK);
         let findings = match model.check_state() {
             CheckState::Running(progress) => {
                 self.chosen = None;
+                ui.label(RichText::new(text::CHECK).strong());
                 ui.label(text::CHECK_RUNNING);
                 if progress_bar(ui, progress, text::CHECK_SKIP) {
                     progress.cancel();
@@ -51,6 +52,7 @@ impl CheckPanel {
             }
             CheckState::Stopped(reason) => {
                 self.chosen = None;
+                ui.label(RichText::new(text::CHECK).strong());
                 ui.label(*reason);
                 return ui.button(text::CHECK_AGAIN).clicked();
             }
@@ -60,16 +62,21 @@ impl CheckPanel {
         self.chosen
             .take_if(|chosen| !Arc::ptr_eq(&chosen.findings, &findings));
 
+        // The title says how it went, so a model without problems takes one
+        // line.
         if findings.iter().any(|found| found.kind.is_serious()) {
             let color = ui.visuals().warn_fg_color;
-            ui.label(RichText::new(text::CHECK_SERIOUS).strong().color(color));
+            status_line(ui, text::CHECK_SERIOUS, color);
         } else {
-            ui.label(RichText::new(text::CHECK_READY).strong());
-            ui.label(if findings.is_empty() {
+            let color = look::good(ui);
+            status_line(ui, text::CHECK_READY, color).on_hover_text(if findings.is_empty() {
                 text::CHECK_CLEAN
             } else {
                 text::CHECK_MINOR
             });
+            if !findings.is_empty() {
+                ui.label(RichText::new(text::CHECK_MINOR).weak());
+            }
         }
         for found in findings.iter() {
             let chosen = self.chosen.as_ref();
@@ -214,6 +221,18 @@ impl CheckPanel {
             }
         }
     }
+}
+
+/// "Mesh check", then a colored dot and how it went, on one line.
+fn status_line(ui: &mut egui::Ui, status: &str, color: Color32) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(text::CHECK).strong());
+        ui.add_space(4.0);
+        let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+        ui.painter().circle_filled(dot.center(), 4.0, color);
+        ui.label(RichText::new(status).color(color))
+    })
+    .inner
 }
 
 /// Turns positions in the mesh of a part into positions in the 3D view, which

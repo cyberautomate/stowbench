@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
+use crate::look;
 use crate::text;
 
 /// What happens to the model once the person is sure.
@@ -75,7 +76,7 @@ impl Leaving {
         let mut answer = Answer::Undecided;
         let window = egui::Modal::new(egui::Id::unique("leave")).show(context, |ui| {
             ui.set_width(400.0);
-            ui.heading(text::UNSAVED_TITLE);
+            look::heading(ui, text::UNSAVED_TITLE);
             ui.add_space(8.0);
             ui.label(text::unsaved(file));
             ui.label(match self.next {

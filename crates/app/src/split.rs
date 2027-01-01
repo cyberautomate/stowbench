@@ -9,6 +9,7 @@ use stowbench_engine::{
 };
 
 use crate::app::progress_bar;
+use crate::look;
 use crate::session::{CheckState, OpenModel};
 use crate::settings::Unit;
 use crate::text;
@@ -89,7 +90,7 @@ impl SplitTool {
         model: &mut OpenModel,
         unit: Unit,
     ) -> Option<SplitAsk> {
-        ui.heading(text::TOOL_SPLIT);
+        look::heading(ui, text::TOOL_SPLIT);
         ui.label(text::SPLIT_ABOUT);
         ui.add_space(4.0);
         if let Some((command, progress)) = model.changing() {
@@ -166,7 +167,7 @@ impl SplitTool {
         self.small_patches(ui, model, &parts);
         ui.add_space(8.0);
         let mut ask = None;
-        if ui.button(text::SPLIT_ALL).clicked() {
+        if ui.add(look::main_button(ui, text::SPLIT_ALL)).clicked() {
             ask = Some(SplitAsk::Split(Command::Split {
                 what: SplitWhat::All,
                 way: self.way(),

@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::model::{Model, Part, Placement, Slicer};
 use crate::open::{FileType, OpenError, read};
 use crate::paint::{FilamentNumber, Spot};
+use crate::plates::{self, Layout, plate_models};
 use crate::progress::{Progress, Watched};
+use crate::threemf::PlatesInFile;
 use crate::{obj, stl, threemf};
 
 /// What to save a copy as.
@@ -45,6 +47,11 @@ pub enum Loss {
     Unit,
     /// Settings that a slicer stored in the original file.
     SlicerData,
+    /// The print plates. Parts stay side by side, where Arrange put them.
+    Plates,
+    /// PrusaSlicer shows at most nine beds, so parts on later plates are
+    /// outside them.
+    PlatesPastNine,
 }
 
 impl fmt::Display for Loss {
@@ -61,6 +68,12 @@ impl fmt::Display for Loss {
             }
             Self::SlicerData => {
                 "What your slicer added: print settings, plates, support blockers, and painted supports and seams."
+            }
+            Self::Plates => {
+                "The plates. The parts stay side by side, as they are arranged. To keep the plates apart, save one file for each plate."
+            }
+            Self::PlatesPastNine => {
+                "Plates after the ninth. PrusaSlicer shows at most nine beds, so parts on later plates are outside them. Save one file for each plate instead."
             }
         })
     }
@@ -95,8 +108,20 @@ pub fn losses(model: &Model, format: Format) -> Vec<Loss> {
     if model.slicer.is_some() {
         losses.push(Loss::SlicerData);
     }
+    if let Some(plates) = model.plates.filter(|plates| plates.count > 1) {
+        match format {
+            Format::ThreeMf(Some(Slicer::Bambu)) => {}
+            Format::ThreeMf(Some(Slicer::Prusa)) if plates.count <= MOST_PRUSA_BEDS => {}
+            Format::ThreeMf(Some(Slicer::Prusa)) => losses.push(Loss::PlatesPastNine),
+            _ => losses.push(Loss::Plates),
+        }
+    }
     losses
 }
+
+/// The most beds that PrusaSlicer 2.9 shows (`MAX_NUMBER_OF_BEDS` in its
+/// source).
+const MOST_PRUSA_BEDS: usize = 9;
 
 /// Why a copy could not be saved.
 ///
@@ -144,7 +169,7 @@ impl fmt::Display for SaveError {
             },
             Self::AlreadyThere => write!(
                 f,
-                "There is already a file with this name. Save again and choose another name."
+                "There is already a file with this name. Save again and choose another name. With one file for each plate, that is a file named after the one you chose with a plate number."
             ),
             Self::NotTheSame => write!(
                 f,
@@ -197,6 +222,55 @@ pub fn save_copy_with(
     }
 }
 
+/// Saves one file for each plate, with only its parts, moved onto the first
+/// plate. The files are named after `path` with the plate number, such as
+/// "Dragon plate 2.3mf". Returns their paths. A model without plates is saved
+/// as one file at `path`.
+///
+/// `may_replace` says that the person agreed to replace files with these
+/// names. If one is there already and they did not, nothing is saved.
+pub fn save_plates(
+    model: &Model,
+    path: &Path,
+    format: Format,
+    may_replace: bool,
+    progress: &Progress,
+) -> Result<Vec<PathBuf>, SaveError> {
+    let models = plate_models(model);
+    if model.plates.is_none() {
+        save_copy_with(model, path, format, may_replace, progress)?;
+        return Ok(vec![path.to_owned()]);
+    }
+    let paths: Vec<PathBuf> = (1..=models.len())
+        .map(|plate| plate_path(path, plate))
+        .collect();
+    if !may_replace && paths.iter().any(|path| path.exists()) {
+        return Err(SaveError::AlreadyThere);
+    }
+    let count = models.len() as f32;
+    for (index, (model, path)) in models.iter().zip(&paths).enumerate() {
+        if model.parts.is_empty() {
+            continue;
+        }
+        let share = progress.part(index as f32 / count, (index + 1) as f32 / count);
+        save_copy_with(model, path, format, true, &share)?;
+    }
+    Ok(paths)
+}
+
+/// The name of the file for one plate, such as "Dragon plate 2.3mf" for
+/// "Dragon.3mf".
+pub fn plate_path(path: &Path, plate: usize) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned());
+    let mut name = format!("{} plate {plate}", stem.unwrap_or_default());
+    if let Some(extension) = path.extension() {
+        name = format!("{name}.{}", extension.to_string_lossy());
+    }
+    path.with_file_name(name)
+}
+
 /// About how long the file will be.
 fn expected_length(model: &Model, format: Format) -> usize {
     let for_each_triangle = match format {
@@ -230,10 +304,19 @@ fn save(
         expected_length(model, format),
     );
     let mut file = BufWriter::with_capacity(1 << 20, file);
+    // Plates go into a 3MF in the layout its slicer expects.
+    let plates = model.plates.map(|plates| PlatesInFile {
+        plates,
+        of_groups: plates::group_plates(model),
+        layout: match format {
+            Format::ThreeMf(Some(Slicer::Bambu)) => Layout::Bambu,
+            _ => Layout::Row,
+        },
+    });
     match format {
         Format::Stl => stl::write(model, &mut file),
         Format::Obj => obj::write(model, &mut file),
-        Format::ThreeMf(slicer) => threemf::write(model, slicer, &mut file),
+        Format::ThreeMf(slicer) => threemf::write(model, slicer, plates.as_ref(), &mut file),
     }
     .and_then(|()| file.into_inner().map_err(io::IntoInnerError::into_error))
     // Without this, a power cut could leave a file with the right name and
@@ -273,6 +356,10 @@ fn is_same_shape(model: &Model, copy: &Model) -> bool {
 /// from the same slicer and has its place already.
 fn on_the_bed(model: &Model, format: Format) -> Model {
     let mut model = model.clone();
+    // Arranged parts are on their plates already.
+    if model.plates.is_some() {
+        return model;
+    }
     let middle = match format {
         Format::ThreeMf(Some(Slicer::Bambu)) if model.printer.is_none() => 128.0,
         Format::ThreeMf(Some(Slicer::Prusa)) if model.slicer != Some(Slicer::Prusa) => 100.0,

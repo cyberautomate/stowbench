@@ -8,6 +8,7 @@ use stowbench_engine::{Command, Piece, ProblemKind};
 use crate::app::{long_list, progress_bar};
 use crate::camera::Camera;
 use crate::check_panel::CheckPanel;
+use crate::look;
 use crate::session::{CheckState, Finding, OpenModel, Spot};
 use crate::settings::Unit;
 use crate::text;
@@ -36,7 +37,7 @@ impl RepairTool {
         camera: &mut Camera,
         unit: Unit,
     ) -> Option<Command> {
-        ui.heading(text::TOOL_REPAIR);
+        look::heading(ui, text::TOOL_REPAIR);
         ui.label(text::REPAIR_ABOUT);
         ui.add_space(4.0);
         if let Some((command, progress)) = model.changing() {
@@ -79,7 +80,7 @@ impl RepairTool {
             ui.label(text::REPAIR_NOTHING);
         }
         ui.add_space(4.0);
-        let button = egui::Button::new(text::REPAIR_APPLY);
+        let button = look::main_button(ui, text::REPAIR_APPLY);
         if !ui.add_enabled(can_repair, button).clicked() {
             return None;
         }

@@ -198,6 +198,8 @@ A fault in StowBench. Your model is as it was.
 
 **Piece N is N × N × N mm, too big for this printer.** A cut you moved leaves this piece too big. Move it back, add a cut, or press **Suggest cuts**.
 
+**N parts are too big for this printer, however they are turned, and stay where they are.** Arrange lists them below. Press **Cut them to fit…** to cut them with [Fit to printer](12-fit-to-printer.md), choose a larger printer, or turn on **Lay flat** if they stand on end.
+
 ## Saving
 
 **Could not save …** is the heading above any of these.
@@ -215,7 +217,7 @@ A fault in StowBench. Your model is as it was.
 **The copy could not be written. (…)**
 Windows reported another problem, named in brackets.
 
-**There is already a file with this name. Save again and choose another name.**
+**There is already a file with this name. Save again and choose another name. With one file for each plate, that is a file named after the one you chose with a plate number.**
 
 **StowBench checked the copy and found that it does not match the model, so it was not kept. Try another type of file.**
 StowBench opens every copy again to check it. This one came back different, so your old file, if any, is untouched.

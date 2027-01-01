@@ -6,6 +6,7 @@ use std::process::Command;
 
 use eframe::egui;
 
+use crate::look;
 use crate::{speed, text};
 
 /// The list of the libraries' licenses, made for a release. See
@@ -17,7 +18,7 @@ pub fn show(context: &egui::Context) -> bool {
     let mut is_open = true;
     let window = egui::Modal::new(egui::Id::unique("about")).show(context, |ui| {
         ui.set_width(400.0);
-        ui.heading(text::version());
+        look::heading(ui, text::version());
         ui.add_space(8.0);
         ui.label(text::ABOUT_LICENSE);
         ui.add_space(4.0);

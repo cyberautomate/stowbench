@@ -4,6 +4,7 @@
 //! `docs/architecture.md` for how it fits with the app, and `GLOSSARY.md` for
 //! the words used here.
 
+mod arrange;
 mod band;
 mod brush;
 mod check;
@@ -18,6 +19,7 @@ mod obj;
 mod open;
 mod paint;
 mod parallel;
+mod plates;
 mod progress;
 mod rebuild;
 mod repair;
@@ -29,6 +31,7 @@ mod stl;
 mod threemf;
 mod tree;
 
+pub use arrange::{Arrange, ArrangeReport, GAP, TURN_STEP, arrange_model, too_big_to_arrange};
 pub use band::Band;
 pub use brush::{Dab, Hit, Surfaces, fill_area};
 pub use check::{CheckError, MeshCheck, MeshProblem, Place, ProblemKind};
@@ -42,10 +45,13 @@ pub use fit::{
     FitCut, FitPiece, FitReport, MARGIN, NUMBER_DEPTH, PRINTERS, PrinterSpace, fit_model, fits_in,
     pieces, suggest_cuts, too_big, usable,
 };
-pub use model::{Bounds, Mesh, Model, Part, Placement, Printer, Slicer};
+pub use model::{Bounds, Mesh, Model, Part, Placement, Plates, Printer, Slicer};
 pub use open::{FileType, Note, OPENS, OpenError, Opened, open_file, open_file_with};
 pub use paint::{Filament, FilamentNumber, Paint, PaintBlock};
+pub use plates::{group_plates, has_parts_off_plates, plate_models};
 pub use progress::{Progress, expect_memory};
 pub use rebuild::Estimate;
-pub use save::{Format, Loss, SaveError, losses, save_copy, save_copy_with};
+pub use save::{
+    Format, Loss, SaveError, losses, plate_path, save_copy, save_copy_with, save_plates,
+};
 pub use split::{DEPTH, Look, SMALLEST_AREA, SmallArea, SplitWay, SplitWhat, is_painted, look};

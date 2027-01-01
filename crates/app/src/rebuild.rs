@@ -6,6 +6,7 @@ use eframe::egui::{self, Key, RichText};
 use stowbench_engine::{Command, Estimate, Model, estimate_rebuild};
 
 use crate::app::{long_list, progress_bar};
+use crate::look;
 use crate::resize::read_length;
 use crate::session::{CheckState, MOST_SMOOTH_TRIANGLES, OpenModel};
 use crate::settings::Unit;
@@ -42,7 +43,7 @@ impl RebuildTool {
         model: &mut OpenModel,
         unit: Unit,
     ) -> Option<Command> {
-        ui.heading(text::TOOL_REBUILD);
+        look::heading(ui, text::TOOL_REBUILD);
         ui.label(text::REBUILD_ABOUT);
         let warning = RichText::new(text::REBUILD_WARNING);
         ui.label(warning.color(ui.visuals().warn_fg_color));
@@ -92,7 +93,7 @@ impl RebuildTool {
             }
         }
         ui.add_space(4.0);
-        let button = egui::Button::new(text::REBUILD_APPLY);
+        let button = look::main_button(ui, text::REBUILD_APPLY);
         let is_clicked = ui.add_enabled(can_apply, button).clicked();
         (is_clicked || enter && can_apply && ui.is_enabled()).then_some(Command::Rebuild {
             detail: self.detail,

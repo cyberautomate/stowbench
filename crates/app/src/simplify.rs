@@ -4,6 +4,7 @@ use eframe::egui::{self, Key, RichText};
 use stowbench_engine::{Amount, Command};
 
 use crate::app::progress_bar;
+use crate::look;
 use crate::rebuild::before_after;
 use crate::resize::{read_length, read_number};
 use crate::session::OpenModel;
@@ -44,7 +45,7 @@ impl SimplifyTool {
         model: &mut OpenModel,
         unit: Unit,
     ) -> (Option<Command>, bool) {
-        ui.heading(text::TOOL_SIMPLIFY);
+        look::heading(ui, text::TOOL_SIMPLIFY);
         ui.label(text::SIMPLIFY_ABOUT);
         ui.add_space(4.0);
         if let Some((command, progress)) = model.changing() {
@@ -73,7 +74,7 @@ impl SimplifyTool {
             ui.colored_label(ui.visuals().error_fg_color, problem);
         }
         ui.add_space(4.0);
-        let button = egui::Button::new(text::SIMPLIFY_PREVIEW);
+        let button = look::main_button(ui, text::SIMPLIFY_PREVIEW);
         let is_usable = self.problem.is_none();
         let is_clicked = ui.add_enabled(is_usable, button).clicked();
         let command = (is_clicked || enter && is_usable && ui.is_enabled()).then_some(
@@ -163,7 +164,9 @@ fn preview(ui: &mut egui::Ui, model: &mut OpenModel, unit: Unit) -> bool {
     let mut apply = false;
     let mut discard = false;
     ui.horizontal(|ui| {
-        apply = ui.button(text::SIMPLIFY_APPLY).clicked();
+        apply = ui
+            .add(look::main_button(ui, text::SIMPLIFY_APPLY))
+            .clicked();
         discard = ui.button(text::SIMPLIFY_DISCARD).clicked();
     });
     if discard {
