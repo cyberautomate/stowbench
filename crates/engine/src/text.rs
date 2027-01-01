@@ -588,6 +588,7 @@ pub fn add_text(model: &crate::Model, edit: &TextEdit) -> Result<crate::Model, c
             ConnectError::NearEdge => EditError::TextNearEdge,
             ConnectError::BreaksThrough => EditError::TextBreaksThrough,
             ConnectError::Overlap => EditError::Text(TextError::Overlapping),
+            ConnectError::NoFarFace => EditError::TextBreaksThrough,
         })?;
     }
     Ok(new)

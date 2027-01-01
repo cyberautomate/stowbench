@@ -34,4 +34,4 @@
 - **It doesn't fit on the flat face that you clicked:** the base of the shape must stand wholly on one flat face. Make it smaller, turn it, or click further in.
 - **The size must be more than zero:** every size needs a number above zero.
 
-See [Messages and what to do](17-messages.md) for every message.
+See [Messages and what to do](18-messages.md) for every message.

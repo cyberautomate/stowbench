@@ -2,7 +2,7 @@
 
 This guide is for anyone who prints with a filament 3D printer, also if you have never changed a model before. It is built into StowBench: press **Guide** at the bottom left of the window, or F1. It works without the internet.
 
-Start with [Getting started](01-getting-started.md). To learn by doing, follow the [worked example](16-worked-example.md), which takes a model from a downloaded file to printed parts in two colors that fit together.
+Start with [Getting started](01-getting-started.md). To learn by doing, follow the [worked example](17-worked-example.md), which takes a model from a downloaded file to printed parts in two colors that fit together.
 
 ## Pages
 
@@ -21,8 +21,9 @@ Start with [Getting started](01-getting-started.md). To learn by doing, follow t
 13. [Arrange on print plates](13-arrange.md)
 14. [Add text](14-add-text.md)
 15. [Add shapes](15-add-shapes.md)
-16. [Worked example](16-worked-example.md)
-17. [Messages and what to do](17-messages.md)
+16. [Cut holes](16-cut-holes.md)
+17. [Worked example](17-worked-example.md)
+18. [Messages and what to do](18-messages.md)
 
 The pictures were taken from StowBench itself. The example model, a rocket, is in [example/rocket.stl](example/rocket.stl), and the guide window can open it for you.
 

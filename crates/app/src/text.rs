@@ -541,6 +541,7 @@ pub fn change(command: &Command) -> &'static str {
         Command::Move { .. } => "move",
         Command::Text(_) => "add text",
         Command::Shape(_) => "add a shape",
+        Command::Hole(_) => "cut a hole",
         Command::Rename { .. } => "rename",
         Command::Palette(PaletteChange::Add(_)) => "add filament",
         Command::Palette(PaletteChange::Change { .. }) => "change filament",
@@ -566,6 +567,7 @@ pub fn running(command: &Command) -> &'static str {
         Command::Move { .. } => "Moving…",
         Command::Text(_) => "Adding text…",
         Command::Shape(_) => "Adding a shape…",
+        Command::Hole(_) => "Cutting a hole…",
         Command::Rename { .. } => "Renaming…",
     }
 }
@@ -670,7 +672,20 @@ pub const ARRANGE_TURN_RIGHT: &str = "Turn right";
 pub const ARRANGE_TURN_HINT: &str = "Turns it 15° round the vertical, seen from above.";
 
 pub const EDIT_ABOUT: &str =
-    "Adds raised or engraved text to a flat face of the model, or a simple shape.";
+    "Adds text or a simple shape to the model, or cuts a hole into a flat face.";
+pub const EDIT_ADDS_HOLE: &str = "Hole";
+pub const EDIT_ROUND: &str = "Round";
+pub const EDIT_SQUARE: &str = "Square";
+pub const EDIT_HOLE_DIAMETER_HINT: &str = "How wide the round hole is.";
+pub const EDIT_SIDE: &str = "Side";
+pub const EDIT_SIDE_HINT: &str = "How long each side of the square hole is.";
+pub const EDIT_HOW_DEEP: &str = "Goes";
+pub const EDIT_THROUGH: &str = "All the way through";
+pub const EDIT_TO_DEPTH: &str = "To a depth";
+pub const EDIT_HOLE_DEPTH_HINT: &str = "How deep the hole goes into the face.";
+pub const EDIT_HOLE_CLICK: &str = "Click a flat face to place the hole.";
+pub const EDIT_HOLE_DRAG: &str = "Drag the hole to move it along the face, or click another face.";
+pub const EDIT_ADD_HOLE: &str = "Cut hole";
 pub const EDIT_ADDS_TEXT: &str = "Text";
 pub const EDIT_ADDS_SHAPE: &str = "Shape";
 pub const EDIT_SHAPE: &str = "Shape";

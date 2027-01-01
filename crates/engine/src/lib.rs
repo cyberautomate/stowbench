@@ -15,6 +15,7 @@ mod edit;
 mod fill;
 mod fit;
 mod hand;
+mod hole;
 mod model;
 mod obj;
 mod open;
@@ -49,6 +50,7 @@ pub use fit::{
     pieces, suggest_cuts, too_big, usable,
 };
 pub use hand::{footprint, group_parts, misplaced_groups, move_group};
+pub use hole::{HoleEdit, HoleShape, add_hole};
 pub use model::{Bounds, Mesh, Model, Part, Placement, Plates, Printer, Slicer};
 pub use open::{FileType, Note, OPENS, OpenError, Opened, open_file, open_file_with};
 pub use paint::{Filament, FilamentNumber, Paint, PaintBlock};

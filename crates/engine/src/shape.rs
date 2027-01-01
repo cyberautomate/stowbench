@@ -140,7 +140,7 @@ impl Shape {
 
 /// Steps round a circle of this radius, so that no side is further than
 /// [`TOLERANCE`] from it: a multiple of four, from 16 to 256.
-fn steps(radius: f64) -> usize {
+pub(crate) fn steps(radius: f64) -> usize {
     let angle = if radius > TOLERANCE {
         (1.0 - TOLERANCE / radius).acos()
     } else {
